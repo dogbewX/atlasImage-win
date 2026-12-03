@@ -1,0 +1,36 @@
+# Build outputs
+bin/
+obj/
+dist/
+out/
+build/
+target/
+node_modules/
+
+# IDE & Editor
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.swp
+
+# Test & coverage outputs
+TestResults/
+*.trx
+*.coverage
+*.coveragexml
+
+# Windows OS junk
+Thumbs.db
+Desktop.ini
+*.lnk
+
+# Secrets / signing certs
+*.pfx
+*.p12
+*.snk
+.env
+.env.local
