@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 using AtlasKitWin.Controls;
 using AtlasKitWin.Theme;
 using AtlasKitWin.Tokens;
@@ -20,8 +21,8 @@ internal sealed record TrayMenuEntry(
     bool IsAccent = false);
 
 /// <summary>
-/// AtlasKit-styled floating tray menu popup that opens strictly clamped inside the current monitor's
-/// working area (above the cursor when near the taskbar/overflow tray) so Quit and Settings are never clipped.
+/// AtlasKit-styled floating tray menu popup anchored directly above the system tray icon
+/// (both taskbar-pinned and Windows 11 overflow flyout) and strictly clamped within the monitor's work area.
 /// </summary>
 internal sealed class TrayPopupWindow : Window
 {
@@ -35,6 +36,7 @@ internal sealed class TrayPopupWindow : Window
         _anchorPxY = anchorPxY;
 
         SystemDecorations = SystemDecorations.None;
+        WindowStartupLocation = WindowStartupLocation.Manual;
         Topmost = true;
         ShowInTaskbar = false;
         CanResize = false;
@@ -123,12 +125,21 @@ internal sealed class TrayPopupWindow : Window
             Child = stack
         };
 
+        // Pre-position near the tray anchor before Show() so it never flashes at top-left
+        Position = ComputeClampedOrigin(280, 440);
+
         Deactivated += (_, _) => Dismiss();
+        SizeChanged += (_, _) => SnapToAnchorWithWin32();
         Opened += (_, _) =>
         {
-            PositionClamped();
-            if (TryGetPlatformHandle()?.Handle is { } hwnd && hwnd != IntPtr.Zero)
-                SetForegroundWindow(hwnd);
+            SnapToAnchorWithWin32();
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (_closed) return;
+                SnapToAnchorWithWin32();
+                if (TryGetPlatformHandle()?.Handle is { } hwnd && hwnd != IntPtr.Zero)
+                    SetForegroundWindow(hwnd);
+            }, DispatcherPriority.Render);
         };
     }
 
@@ -150,29 +161,73 @@ internal sealed class TrayPopupWindow : Window
         Close();
     }
 
-    private void PositionClamped()
+    private void SnapToAnchorWithWin32()
     {
-        var screen = Screens.ScreenFromPoint(new PixelPoint(_anchorPxX, _anchorPxY)) ?? Screens.Primary;
-        if (screen is null) return;
-        var work = screen.WorkingArea;
-        var scale = screen.Scaling > 0 ? screen.Scaling : (RenderScaling > 0 ? RenderScaling : 1.0);
+        var hwnd = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
+        if (hwnd == IntPtr.Zero) return;
 
-        int w = Math.Max(260, (int)Math.Ceiling(Bounds.Width * scale));
-        int h = Math.Max(100, (int)Math.Ceiling(Bounds.Height * scale));
-        int pad = (int)Math.Round(8 * scale);
+        int w, h;
+        if (GetWindowRect(hwnd, out var wr) && wr.Right > wr.Left && wr.Bottom > wr.Top)
+        {
+            w = wr.Right - wr.Left;
+            h = wr.Bottom - wr.Top;
+        }
+        else
+        {
+            var scale = RenderScaling > 0 ? RenderScaling : 1.0;
+            w = Math.Max(264, (int)Math.Ceiling(Bounds.Width * scale));
+            h = Math.Max(120, (int)Math.Ceiling(Bounds.Height * scale));
+        }
 
-        // Prefer opening ABOVE the cursor when in the lower half of the screen (taskbar / overflow tray)
-        int x = _anchorPxX - w / 2;
-        int y = _anchorPxY > work.Y + work.Height / 2
-            ? _anchorPxY - h - pad
-            : _anchorPxY + pad;
-
-        x = Math.Clamp(x, work.X + pad, Math.Max(work.X + pad, work.Right - w - pad));
-        y = Math.Clamp(y, work.Y + pad, Math.Max(work.Y + pad, work.Bottom - h - pad));
-
-        Position = new PixelPoint(x, y);
+        var origin = ComputeClampedOrigin(w, h);
+        Position = origin;
+        const uint SWP_NOSIZE = 0x0001;
+        const uint SWP_NOACTIVATE = 0x0010;
+        SetWindowPos(hwnd, new IntPtr(-1) /* HWND_TOPMOST */, origin.X, origin.Y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
     }
 
-    [DllImport("user32.dll")]
-    private static extern bool SetForegroundWindow(IntPtr hWnd);
+    private PixelPoint ComputeClampedOrigin(int winW, int winH)
+    {
+        var work = GetMonitorWorkArea(_anchorPxX, _anchorPxY);
+        const int pad = 10;
+
+        // Open directly above the tray icon when in the lower half of the monitor, or below when taskbar is at top
+        int x = _anchorPxX - winW / 2;
+        int y = _anchorPxY >= work.Top + (work.Bottom - work.Top) / 2
+            ? _anchorPxY - winH - pad
+            : _anchorPxY + pad;
+
+        int maxX = Math.Max(work.Left + pad, work.Right - winW - pad);
+        int maxY = Math.Max(work.Top + pad, work.Bottom - winH - pad);
+
+        x = Math.Clamp(x, work.Left + pad, maxX);
+        y = Math.Clamp(y, work.Top + pad, maxY);
+        return new PixelPoint(x, y);
+    }
+
+    private static RECT GetMonitorWorkArea(int pxX, int pxY)
+    {
+        var hMon = MonitorFromPoint(new POINT { X = pxX, Y = pxY }, 2 /* MONITOR_DEFAULTTONEAREST */);
+        var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+        if (hMon != IntPtr.Zero && GetMonitorInfoW(hMon, ref mi))
+            return mi.rcWork;
+        return new RECT { Left = 0, Top = 0, Right = 1920, Bottom = 1040 };
+    }
+
+    [StructLayout(LayoutKind.Sequential)] private struct POINT { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MONITORINFO
+    {
+        public int cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+    }
+
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+    [DllImport("user32.dll")] private static extern IntPtr MonitorFromPoint(POINT pt, uint dwFlags);
+    [DllImport("user32.dll")] private static extern bool GetMonitorInfoW(IntPtr hMonitor, ref MONITORINFO lpmi);
 }

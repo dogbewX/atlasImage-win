@@ -10,7 +10,7 @@ public static class Product
     public const string RepoUrl = "https://github.com/dogbewX/atlasImage-win";
     public const string SuiteUrl = "https://github.com/dogbewX/AtlasSuite";
     public const string SidecarExtension = ".screenshot.json";
-    public const string Version = "1.0.1";
+    public const string Version = "1.0.2";
 }
 
 public readonly record struct PointD(double X, double Y)

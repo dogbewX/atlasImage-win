@@ -113,8 +113,8 @@ internal sealed unsafe class NativeTrayHost : IDisposable
             uint ev = (uint)(lParam.ToInt64() & 0xFFFF);
             if (ev is WM_RBUTTONUP or WM_LBUTTONUP or WM_CONTEXTMENU)
             {
-                GetCursorPos(out var pt);
-                MenuRequested?.Invoke(pt.X, pt.Y);
+                var (ax, ay) = GetTrayAnchorPoint();
+                MenuRequested?.Invoke(ax, ay);
             }
             return IntPtr.Zero;
         }
@@ -165,6 +165,27 @@ internal sealed unsafe class NativeTrayHost : IDisposable
         if (_hwnd == IntPtr.Zero) return;
         var nid = BuildNid(0);
         Shell_NotifyIconW(NIM_DELETE, ref nid);
+    }
+
+    private (int X, int Y) GetTrayAnchorPoint()
+    {
+        try
+        {
+            var id = new NOTIFYICONIDENTIFIER
+            {
+                cbSize = (uint)sizeof(NOTIFYICONIDENTIFIER),
+                hWnd = _hwnd,
+                uID = 1
+            };
+            if (Shell_NotifyIconGetRect(ref id, out var rc) == 0 && rc.Right > rc.Left && rc.Bottom > rc.Top)
+            {
+                return ((rc.Left + rc.Right) / 2, rc.Top);
+            }
+        }
+        catch { }
+
+        GetCursorPos(out var pt);
+        return (pt.X, pt.Y);
     }
 
     private NOTIFYICONDATAW BuildNid(uint flags)
@@ -248,6 +269,18 @@ internal sealed unsafe class NativeTrayHost : IDisposable
     private struct POINT { public int X, Y; }
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct RECT { public int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NOTIFYICONIDENTIFIER
+    {
+        public uint cbSize;
+        public IntPtr hWnd;
+        public uint uID;
+        public Guid guidItem;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam; public IntPtr lParam; public uint time; public POINT pt; }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -324,4 +357,5 @@ internal sealed unsafe class NativeTrayHost : IDisposable
     [DllImport("gdi32.dll")] private static extern IntPtr CreateBitmap(int nWidth, int nHeight, uint nPlanes, uint nBitCount, IntPtr lpBits);
     [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr ho);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern bool Shell_NotifyIconW(uint dwMessage, ref NOTIFYICONDATAW lpData);
+    [DllImport("shell32.dll")] private static extern int Shell_NotifyIconGetRect(ref NOTIFYICONIDENTIFIER identifier, out RECT iconLocation);
 }
