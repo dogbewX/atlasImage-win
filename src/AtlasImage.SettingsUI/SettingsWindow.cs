@@ -28,15 +28,15 @@ public sealed class SettingsWindow : Window
         _settings = settings;
         _hotkeys = hotkeys;
         _onOpenAbout = onOpenAbout;
-        _isDark = AtlasTheme.IsSystemDarkMode();
+        _isDark = AtlasTheme.IsDark;
 
         Title = "AtlasImage Settings";
         Width = 640;
-        Height = 560;
+        Height = 580;
         MinWidth = 560;
         MinHeight = 460;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        AtlasTheme.ApplyWindowChrome(this, _isDark);
+        AtlasTheme.ApplyWindowChrome(this);
 
         var tabs = new TabControl
         {
@@ -85,6 +85,22 @@ public sealed class SettingsWindow : Window
         var showTaskbar = new CheckBox { Content = "Show open editor windows in Taskbar", IsChecked = _settings.ShowInTaskbar };
         showTaskbar.IsCheckedChanged += (_, _) => _settings.ShowInTaskbar = showTaskbar.IsChecked == true;
         panel.Children.Add(showTaskbar);
+
+        var themeRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = AtlasSpacing.S8 };
+        themeRow.Children.Add(new TextBlock { Text = "Appearance:", VerticalAlignment = VerticalAlignment.Center });
+        var modes = Enum.GetValues<AppearanceMode>();
+        var themeCombo = new ComboBox { Width = 160 };
+        foreach (var m in modes) themeCombo.Items.Add(m switch { AppearanceMode.System => "System (Windows)", AppearanceMode.Dark => "Atlas Dark", _ => "Atlas Light" });
+        themeCombo.SelectedIndex = Math.Max(0, Array.IndexOf(modes, _settings.Appearance));
+        themeCombo.SelectionChanged += (_, _) =>
+        {
+            if (themeCombo.SelectedIndex < 0 || themeCombo.SelectedIndex >= modes.Length) return;
+            var chosen = modes[themeCombo.SelectedIndex];
+            _settings.Appearance = chosen;
+            AtlasTheme.SetAppearance(chosen switch { AppearanceMode.Dark => true, AppearanceMode.Light => false, _ => null });
+        };
+        themeRow.Children.Add(themeCombo);
+        panel.Children.Add(themeRow);
 
         var playSound = new CheckBox { Content = "Play sound on capture and countdown ticks", IsChecked = _settings.PlaySound };
         playSound.IsCheckedChanged += (_, _) => _settings.PlaySound = playSound.IsChecked == true;
@@ -233,8 +249,35 @@ public sealed class SettingsWindow : Window
 
         panel.Children.Add(Divider());
         var resetAllBtn = new Button { Content = "Reset all to defaults", HorizontalAlignment = HorizontalAlignment.Left };
-        resetAllBtn.Click += (_, _) =>
+        resetAllBtn.Click += async (_, _) =>
         {
+            bool confirmed = false;
+            var yesBtn = new Button { Content = "Reset All", IsDefault = true, Background = AtlasDesignTokens.Danger.ForTheme(AtlasTheme.IsDark).ToBrush(), Foreground = Brushes.White };
+            var noBtn = new Button { Content = "Cancel", IsCancel = true };
+            var confirmDlg = new Window
+            {
+                Title = "Reset All Hotkeys",
+                Width = 360,
+                Height = 160,
+                CanResize = false,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                Content = new StackPanel
+                {
+                    Margin = new Thickness(AtlasSpacing.S20),
+                    Spacing = AtlasSpacing.S12,
+                    Children =
+                    {
+                        new TextBlock { Text = "Restore every capture hotkey to its initial default?", TextWrapping = TextWrapping.Wrap },
+                        new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8, Children = { noBtn, yesBtn } }
+                    }
+                }
+            };
+            AtlasTheme.ApplyWindowChrome(confirmDlg);
+            noBtn.Click += (_, _) => confirmDlg.Close();
+            yesBtn.Click += (_, _) => { confirmed = true; confirmDlg.Close(); };
+            await confirmDlg.ShowDialog(this);
+            if (!confirmed) return;
+
             _hotkeys.ResetAllToDefaults();
             foreach (var (act, (rec, _)) in rows)
                 rec.Combo = _hotkeys.GetCombo(act);
@@ -462,15 +505,117 @@ public sealed class SettingsWindow : Window
         panel.Children.Add(expandRow);
 
         panel.Children.Add(Divider());
-        panel.Children.Add(SectionHeading("BULLET SYMBOLS"));
+        panel.Children.Add(SectionHeading("DEFAULT STYLE FOR NEW OBJECTS"));
+
+        string defStroke = "#F44336";
+        double defLineWidth = 2.0;
+        bool defShadow = false;
+        string defFontFamily = "Segoe UI";
+        double defFontSize = 16;
+        if (!string.IsNullOrWhiteSpace(_settings.EditorDefaultsJson))
+        {
+            try
+            {
+                using var jdoc = JsonDocument.Parse(_settings.EditorDefaultsJson);
+                var r = jdoc.RootElement;
+                if (r.TryGetProperty("stroke", out var st) && st.GetString() is { } s) defStroke = s;
+                if (r.TryGetProperty("lineWidth", out var lw)) defLineWidth = lw.GetDouble();
+                if (r.TryGetProperty("shadow", out var sh)) defShadow = sh.GetBoolean();
+                if (r.TryGetProperty("fontFamily", out var ff) && ff.GetString() is { } fam) defFontFamily = fam;
+                if (r.TryGetProperty("fontSize", out var fs)) defFontSize = fs.GetDouble();
+            }
+            catch { }
+        }
+
+        void SaveDefaults()
+        {
+            _settings.EditorDefaultsJson = JsonSerializer.Serialize(new
+            {
+                stroke = defStroke,
+                lineWidth = defLineWidth,
+                shadow = defShadow,
+                fontSize = defFontSize,
+                fontFamily = defFontFamily
+            });
+        }
+
+        var styleRow1 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = AtlasSpacing.S8 };
+        styleRow1.Children.Add(new TextBlock { Text = "Color:", VerticalAlignment = VerticalAlignment.Center });
+        var colorBox = new TextBox { Text = defStroke, Width = 88, FontFamily = new FontFamily(AtlasTypography.MonoFamily) };
+        colorBox.TextChanged += (_, _) => { if (!string.IsNullOrWhiteSpace(colorBox.Text)) { defStroke = colorBox.Text.Trim(); SaveDefaults(); } };
+        styleRow1.Children.Add(colorBox);
+        styleRow1.Children.Add(new TextBlock { Text = "Line width:", VerticalAlignment = VerticalAlignment.Center });
+        var lwBox = new NumericUpDown { Minimum = 1, Maximum = 24, Increment = 1, Value = (decimal)defLineWidth, Width = 92 };
+        lwBox.ValueChanged += (_, _) => { defLineWidth = (double)(lwBox.Value ?? 2); SaveDefaults(); };
+        styleRow1.Children.Add(lwBox);
+        var shBox = new CheckBox { Content = "Drop shadow", IsChecked = defShadow, VerticalAlignment = VerticalAlignment.Center };
+        shBox.IsCheckedChanged += (_, _) => { defShadow = shBox.IsChecked == true; SaveDefaults(); };
+        styleRow1.Children.Add(shBox);
+        panel.Children.Add(styleRow1);
+
+        var styleRow2 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = AtlasSpacing.S8 };
+        styleRow2.Children.Add(new TextBlock { Text = "Font:", VerticalAlignment = VerticalAlignment.Center });
+        var fontCombo = new ComboBox { Width = 160 };
+        string[] fontChoices = ["Segoe UI", "Arial", "Calibri", "Consolas", "Cascadia Mono", "Georgia", "Times New Roman"];
+        foreach (var f in fontChoices) fontCombo.Items.Add(f);
+        fontCombo.SelectedIndex = Math.Max(0, Array.IndexOf(fontChoices, defFontFamily));
+        fontCombo.SelectionChanged += (_, _) => { if (fontCombo.SelectedIndex >= 0) { defFontFamily = fontChoices[fontCombo.SelectedIndex]; SaveDefaults(); } };
+        styleRow2.Children.Add(fontCombo);
+        styleRow2.Children.Add(new TextBlock { Text = "Size:", VerticalAlignment = VerticalAlignment.Center });
+        var fsBox = new NumericUpDown { Minimum = 8, Maximum = 96, Increment = 2, Value = (decimal)defFontSize, Width = 92 };
+        fsBox.ValueChanged += (_, _) => { defFontSize = (double)(fsBox.Value ?? 16); SaveDefaults(); };
+        styleRow2.Children.Add(fsBox);
+        panel.Children.Add(styleRow2);
+
+        panel.Children.Add(Divider());
+        panel.Children.Add(SectionHeading("BULLET SYMBOLS (TOGGLE & ORDER)"));
         panel.Children.Add(new TextBlock
         {
-            Text = "Choose which symbols appear in the Bullet tool's symbol picker:",
+            Text = "Choose symbols and reorder them with ← / →:",
             FontSize = AtlasTypography.CalloutSize,
             Foreground = MutedBrush()
         });
 
         var bulletOpts = BulletOptions.Load(_settings.BulletsJson);
+        var orderHost = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        void RebuildOrderStrip()
+        {
+            orderHost.Children.Clear();
+            for (int i = 0; i < bulletOpts.Symbols.Count; i++)
+            {
+                int idx = i;
+                var sym = bulletOpts.Symbols[idx];
+                var pill = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+                var left = new Button { Content = "‹", Padding = new Thickness(3, 0), FontSize = 11, IsEnabled = idx > 0 };
+                left.Click += (_, _) =>
+                {
+                    (bulletOpts.Symbols[idx - 1], bulletOpts.Symbols[idx]) = (bulletOpts.Symbols[idx], bulletOpts.Symbols[idx - 1]);
+                    _settings.BulletsJson = bulletOpts.ToJson();
+                    RebuildOrderStrip();
+                };
+                var right = new Button { Content = "›", Padding = new Thickness(3, 0), FontSize = 11, IsEnabled = idx < bulletOpts.Symbols.Count - 1 };
+                right.Click += (_, _) =>
+                {
+                    (bulletOpts.Symbols[idx + 1], bulletOpts.Symbols[idx]) = (bulletOpts.Symbols[idx], bulletOpts.Symbols[idx + 1]);
+                    _settings.BulletsJson = bulletOpts.ToJson();
+                    RebuildOrderStrip();
+                };
+                pill.Children.Add(left);
+                pill.Children.Add(new TextBlock { Text = sym, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(3, 0) });
+                pill.Children.Add(right);
+                orderHost.Children.Add(new Border
+                {
+                    BorderBrush = AtlasDesignTokens.Border.ForTheme(_isDark).ToBrush(),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(4),
+                    Padding = new Thickness(2),
+                    Child = pill
+                });
+            }
+        }
+        RebuildOrderStrip();
+        panel.Children.Add(new ScrollViewer { HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto, Content = orderHost });
+
         var wrap = new WrapPanel { MaxWidth = 520 };
         foreach (var sym in BulletOptions.Catalog)
         {
@@ -496,6 +641,7 @@ public sealed class SettingsWindow : Window
                     toggle.IsChecked = true;
                 }
                 _settings.BulletsJson = bulletOpts.ToJson();
+                RebuildOrderStrip();
             };
             wrap.Children.Add(toggle);
         }

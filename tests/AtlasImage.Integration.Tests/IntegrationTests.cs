@@ -92,9 +92,12 @@ public sealed class IntegrationTests
             else if (fmt == ImageFormat.Bmp)
                 Assert.Equal((byte)'B', encoded.Data[0]); // BM
             else if (fmt == ImageFormat.Tiff)
+            {
                 Assert.Equal((byte)'I', encoded.Data[0]); // II
+                Assert.True(encoded.Data.Length < bmp.Width * bmp.Height * 4); // LZW compressed
+            }
             else if (fmt == ImageFormat.Heic)
-                Assert.Equal(ImageFormat.Png, encoded.Format); // graceful PNG fallback
+                Assert.True(encoded.Format is ImageFormat.Heic or ImageFormat.Png);
         }
     }
 

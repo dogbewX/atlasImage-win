@@ -42,6 +42,7 @@ public sealed class CoreTests
             FileFormat = ImageFormat.Tiff,
             JpegQuality = 0.75,
             SaveSidecar = true,
+            Appearance = AppearanceMode.Dark,
             LastRegionRect = new RectD(10, 20, 300, 200),
             LastRegionDisplayId = "DISPLAY1"
         };
@@ -52,6 +53,7 @@ public sealed class CoreTests
         Assert.Equal(ImageFormat.Tiff, s2.FileFormat);
         Assert.Equal(0.75, s2.JpegQuality, 3);
         Assert.True(s2.SaveSidecar);
+        Assert.Equal(AppearanceMode.Dark, s2.Appearance);
         Assert.Equal(new RectD(10, 20, 300, 200), s2.LastRegionRect);
         Assert.Equal("DISPLAY1", s2.LastRegionDisplayId);
     }

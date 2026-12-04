@@ -9,10 +9,14 @@ using Microsoft.Win32;
 namespace AtlasKitWin.Theme;
 
 /// <summary>
-/// Applies AtlasKit tokens to Avalonia resources and synchronizes Windows immersive dark titlebars.
+/// Manages System / Dark / Light AtlasKit appearance across Avalonia resources and Win32 DWM titlebars.
 /// </summary>
 public static class AtlasTheme
 {
+    private static bool? _overrideDark;
+
+    public static event Action<bool>? ThemeChanged;
+
     public static bool IsSystemDarkMode()
     {
         try
@@ -28,11 +32,30 @@ public static class AtlasTheme
         return true;
     }
 
+    /// <summary>
+    /// Current effective dark-mode flag honoring explicit Dark/Light override or Windows System theme.
+    /// </summary>
+    public static bool IsDark => _overrideDark ?? IsSystemDarkMode();
+
+    /// <summary>
+    /// Sets the app-wide theme override: null = System, true = Dark, false = Light.
+    /// </summary>
+    public static void SetAppearance(bool? forceDark, Application? app = null)
+    {
+        _overrideDark = forceDark;
+        var effectiveDark = IsDark;
+        var targetApp = app ?? Application.Current;
+        if (targetApp is not null)
+        {
+            targetApp.RequestedThemeVariant = effectiveDark ? ThemeVariant.Dark : ThemeVariant.Light;
+            ApplyResources(targetApp.Resources, effectiveDark);
+        }
+        ThemeChanged?.Invoke(effectiveDark);
+    }
+
     public static void ApplyToApplication(Application app, bool? forceDark = null)
     {
-        var isDark = forceDark ?? IsSystemDarkMode();
-        app.RequestedThemeVariant = isDark ? ThemeVariant.Dark : ThemeVariant.Light;
-        ApplyResources(app.Resources, isDark);
+        SetAppearance(forceDark, app);
     }
 
     public static void ApplyResources(IResourceDictionary resources, bool isDark)
@@ -63,34 +86,38 @@ public static class AtlasTheme
         resources["AtlasRowSelectedBrush"] = new SolidColorBrush(accent, AtlasOpacity.RowSelected);
         resources["AtlasRowActiveBrush"] = new SolidColorBrush(accent, AtlasOpacity.RowActive);
 
-        // Align Fluent theme accent and backgrounds with AtlasKit tokens
         resources["SystemAccentColor"] = accent;
         resources["AtlasSansFont"] = new FontFamily(AtlasTypography.SansFamily);
         resources["AtlasMonoFont"] = new FontFamily(AtlasTypography.MonoFamily);
     }
 
     /// <summary>
-    /// Synchronizes the Win32 DWM titlebar dark/light appearance for an Avalonia Window.
+    /// Synchronizes Win32 DWM titlebar and window ground with current AtlasKit theme and subscribes to live changes.
     /// </summary>
     public static void ApplyWindowChrome(Window window, bool? forceDark = null)
     {
-        var isDark = forceDark ?? IsSystemDarkMode();
-        window.Background = AtlasDesignTokens.Surface.ForTheme(isDark).ToBrush();
-        window.Foreground = AtlasDesignTokens.Ink.ForTheme(isDark).ToBrush();
-
-        void ApplyDwm()
+        void Apply(bool dark)
         {
+            window.Background = AtlasDesignTokens.Surface.ForTheme(dark).ToBrush();
+            window.Foreground = AtlasDesignTokens.Ink.ForTheme(dark).ToBrush();
             var handle = window.TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
             if (handle == IntPtr.Zero) return;
-            int darkVal = isDark ? 1 : 0;
-            // DWMWA_USE_IMMERSIVE_DARK_MODE = 20 (Windows 10 2004+ / Windows 11)
+            int darkVal = dark ? 1 : 0;
             DwmSetWindowAttribute(handle, 20, ref darkVal, sizeof(int));
         }
 
-        if (window.TryGetPlatformHandle() is not null)
-            ApplyDwm();
-        else
-            window.Opened += (_, _) => ApplyDwm();
+        var initialDark = forceDark ?? IsDark;
+        Apply(initialDark);
+
+        if (window.TryGetPlatformHandle() is null)
+            window.Opened += (_, _) => Apply(forceDark ?? IsDark);
+
+        if (forceDark is null)
+        {
+            Action<bool> onChanged = dark => Avalonia.Threading.Dispatcher.UIThread.Post(() => Apply(dark));
+            ThemeChanged += onChanged;
+            window.Closed += (_, _) => ThemeChanged -= onChanged;
+        }
     }
 
     [DllImport("dwmapi.dll", PreserveSig = true)]

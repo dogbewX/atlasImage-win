@@ -84,7 +84,7 @@ public sealed class LicenseAgreementWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         CanResize = true;
 
-        var isDark = AtlasTheme.IsSystemDarkMode();
+        var isDark = AtlasTheme.IsDark;
         AtlasTheme.ApplyWindowChrome(this, isDark);
 
         var ink = AtlasDesignTokens.Ink.ForTheme(isDark).ToBrush();

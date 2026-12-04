@@ -125,6 +125,7 @@ public sealed class AppSettings
         _acceptedEulaDate = GetDate("atlas.eula.acceptedDate");
         _recentFiles = GetStringList("recentFiles");
         _hotkeysJson = GetString("hotkeysJSON");
+        _appearance = Enum.TryParse<AppearanceMode>(GetString("appearance"), true, out var appMode) ? appMode : AppearanceMode.System;
     }
 
     public static string DefaultSaveFolder =>
@@ -262,6 +263,9 @@ public sealed class AppSettings
     private string? _hotkeysJson;
     public string? HotkeysJson { get => _hotkeysJson; set { _hotkeysJson = value; Set("hotkeysJSON", value); } }
 
+    private AppearanceMode _appearance;
+    public AppearanceMode Appearance { get => _appearance; set { _appearance = value; Set("appearance", value.ToString().ToLowerInvariant()); } }
+
     public Dictionary<string, object?> GetTransferValues() => new(StringComparer.Ordinal)
     {
         ["defaultDestination"] = DefaultDestination?.ToString().ToLowerInvariant() ?? AskEveryTime,
@@ -286,7 +290,8 @@ public sealed class AppSettings
         ["loupeEnabled"] = LoupeEnabled,
         ["saveSidecar"] = SaveSidecar,
         ["bulletsJSON"] = BulletsJson,
-        ["notifyAboutNewVersions"] = NotifyAboutNewVersions
+        ["notifyAboutNewVersions"] = NotifyAboutNewVersions,
+        ["appearance"] = Appearance.ToString().ToLowerInvariant()
     };
 
     public List<string> ApplyTransferValues(IReadOnlyDictionary<string, JsonElement> values)
@@ -346,6 +351,8 @@ public sealed class AppSettings
                     BulletsJson = el.ValueKind == JsonValueKind.Null ? null : el.GetString(); break;
                 case "notifyAboutNewVersions" when el.ValueKind is JsonValueKind.True or JsonValueKind.False:
                     NotifyAboutNewVersions = el.GetBoolean(); break;
+                case "appearance" when el.ValueKind == JsonValueKind.String && Enum.TryParse<AppearanceMode>(el.GetString(), true, out var ap):
+                    Appearance = ap; break;
                 default:
                     skipped.Add(key);
                     break;

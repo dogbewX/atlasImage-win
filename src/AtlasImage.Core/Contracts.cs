@@ -175,6 +175,13 @@ public enum ImageFormat
     Pdf
 }
 
+public enum AppearanceMode
+{
+    System,
+    Dark,
+    Light
+}
+
 public sealed record ExportedImage(
     SKBitmap Image,
     double Scale,

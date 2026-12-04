@@ -1,0 +1,116 @@
+﻿# Syncs a built Windows release of AtlasImage into dogbewX/AtlasSuite under release/win/
+# Replaces only AtlasImage for Windows' entry in versions.json, README.md, and release/win/ files.
+# Never touches releases/mac/ or downloads/.
+param(
+    [string]$Version = "1.0.0",
+    [string]$SuiteRepoUrl = "https://github.com/dogbewX/AtlasSuite.git",
+    [string]$ReleaseDate = (Get-Date -Format "yyyy-MM-dd"),
+    [switch]$DryRun
+)
+
+$ErrorActionPreference = "Stop"
+
+$repoRoot = Split-Path -Parent $PSScriptRoot
+$distDir = Join-Path $repoRoot "dist"
+$installerFile = Join-Path $distDir "AtlasImage-$Version-setup-x64.exe"
+$zipFile = Join-Path $distDir "AtlasImage-$Version-win-x64.zip"
+
+if (-not (Test-Path $installerFile)) {
+    throw "Missing installer: $installerFile. Run scripts/release.ps1 -Version $Version first."
+}
+
+$maxBytes = 95MB
+if ((Get-Item $installerFile).Length -gt $maxBytes) {
+    throw "Installer exceeds GitHub 95 MB safety limit: $installerFile"
+}
+
+$workDir = Join-Path $env:TEMP ("AtlasSuiteSync_" + [Guid]::NewGuid().ToString("N"))
+git clone --depth 1 $SuiteRepoUrl $workDir
+if ($LASTEXITCODE -ne 0) { throw "Failed to clone $SuiteRepoUrl" }
+
+try {
+    $winDir = Join-Path $workDir "release\win"
+    New-Item -ItemType Directory -Force -Path $winDir | Out-Null
+
+    # Remove previous AtlasImage Windows installers in release/win only
+    Get-ChildItem -Path $winDir -Filter "AtlasImage-*-setup-*.exe" -ErrorAction SilentlyContinue | Remove-Item -Force
+    Get-ChildItem -Path $winDir -Filter "AtlasImage-*-win-*.zip" -ErrorAction SilentlyContinue | Remove-Item -Force
+
+    Copy-Item $installerFile (Join-Path $winDir (Split-Path -Leaf $installerFile))
+    $hasZip = (Test-Path $zipFile) -and ((Get-Item $zipFile).Length -le $maxBytes)
+    if ($hasZip) {
+        Copy-Item $zipFile (Join-Path $winDir (Split-Path -Leaf $zipFile))
+    }
+
+    $rawBase = "https://github.com/dogbewX/AtlasSuite/raw/main/release/win"
+    $installerUrl = "$rawBase/$(Split-Path -Leaf $installerFile)"
+    $zipUrl = if ($hasZip) { "$rawBase/$(Split-Path -Leaf $zipFile)" } else { $null }
+
+    # Update versions.json preserving all other apps verbatim
+    $versionsPath = Join-Path $workDir "versions.json"
+    $manifest = Get-Content $versionsPath -Raw | ConvertFrom-Json
+    $entry = [ordered]@{
+        name = "AtlasImage (Windows)"
+        version = $Version
+        released = $ReleaseDate
+        installer = $installerUrl
+        requires = "Windows 10 or Windows 11 (x64)"
+        repo = "dogbewX/atlasImage-win"
+        summary = "Screenshot capture and image editor for Windows: capture an area, window or screen, annotate, paint, layers, save in seven formats."
+    }
+    if ($zipUrl) { $entry["zip"] = $zipUrl }
+
+    $manifest.apps | Add-Member -NotePropertyName "atlasimage-win" -NotePropertyValue ([PSCustomObject]$entry) -Force
+    $manifestJson = ($manifest | ConvertTo-Json -Depth 10) + "`n"
+    [System.IO.File]::WriteAllText($versionsPath, $manifestJson, (New-Object System.Text.UTF8Encoding($false)))
+
+    # Update README.md table & section for AtlasImage (Windows) without touching existing Mac entries
+    $readmePath = Join-Path $workDir "README.md"
+    $readme = Get-Content $readmePath -Raw
+    $dlCell = if ($zipUrl) { "[Installer (.exe)]($installerUrl) · [Portable (.zip)]($zipUrl)" } else { "[Installer (.exe)]($installerUrl)" }
+    $newRow = "| AtlasImage (Windows) | Screenshot capture and image editor for Windows: capture an area, window or screen, annotate, paint, layers, save in seven formats. | $Version | $ReleaseDate | $dlCell |"
+
+    if ($readme -match '(?m)^\| AtlasImage \(Windows\) \|.*$') {
+        $readme = [regex]::Replace($readme, '(?m)^\| AtlasImage \(Windows\) \|.*$', $newRow)
+    } else {
+        $readme = [regex]::Replace($readme, '(?m)(^\| AtlasDux \|.*$)', "`$1`n$newRow")
+    }
+
+    $newSection = @"
+## AtlasImage (Windows)
+
+A fast, lightweight native Windows system-tray screenshot and annotation tool styled with AtlasKit: capture an area, window, screen, or all displays with user-defined hotkeys, annotate with 20 tools (shapes, arrows, text, bullets, blur, pixelate, brushes, flood fill, layers), and save in seven formats with Mac-compatible .screenshot.json sidecars.
+
+- Version $Version, released $ReleaseDate
+- Requires Windows 10 or Windows 11 (x64)
+- Download: $dlCell
+- Install: run the installer (.exe) — no administrator privileges required — or extract the portable .zip.
+"@.TrimEnd()
+
+    if ($readme -match '(?ms)^## AtlasImage \(Windows\).*?(?=^## |\z)') {
+        $readme = [regex]::Replace($readme, '(?ms)^## AtlasImage \(Windows\).*?(?=^## |\z)', $newSection + "`n")
+    } else {
+        $readme = $readme.TrimEnd() + "`n`n" + $newSection + "`n"
+    }
+    [System.IO.File]::WriteAllText($readmePath, $readme, (New-Object System.Text.UTF8Encoding($false)))
+
+    if ($DryRun) {
+        Write-Output "=== DRY RUN: AtlasSuite changes staged in $workDir ==="
+        git -C $workDir status --short
+        return
+    }
+
+    git -C $workDir config user.name "Gary Howe"
+    git -C $workDir config user.email "dogbew@gmail.com"
+    git -C $workDir add .
+    git -C $workDir commit -m "Sync AtlasSuite: AtlasImage (Windows) $Version in release/win"
+    $env:GIT_TERMINAL_PROMPT = "0"
+    git -C $workDir push origin main
+    if ($LASTEXITCODE -ne 0) { throw "git push to AtlasSuite failed" }
+    Write-Output "Successfully synced AtlasImage (Windows) $Version to AtlasSuite/release/win"
+}
+finally {
+    if (-not $DryRun -and (Test-Path $workDir)) {
+        Remove-Item -Recurse -Force $workDir -ErrorAction SilentlyContinue
+    }
+}

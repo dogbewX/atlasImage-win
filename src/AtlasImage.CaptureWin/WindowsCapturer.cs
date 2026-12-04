@@ -32,6 +32,19 @@ public sealed class WindowsCapturer : IScreenCapturer
 
         try
         {
+            if (selection is CaptureSelection.Window winSel && !options.IncludeWindowShadow && WgcCapturer.IsAvailable())
+            {
+                var wgcBmp = await WgcCapturer.TryCaptureWindowAsync(winSel.Target.Handle, includeCursor: false, deadlineCts.Token);
+                if (wgcBmp is not null)
+                {
+                    var displays = DisplayGeometry.EnumerateDisplays();
+                    var primary = displays.FirstOrDefault(d => d.IsPrimary) ?? displays[0];
+                    var disp = displays.FirstOrDefault(d => d.DisplayId == winSel.Target.DisplayId) ?? primary;
+                    AppLogger.Info("Capture", $"Captured window via WGC ({wgcBmp.Width}x{wgcBmp.Height})");
+                    return new Capture(wgcBmp, disp.Scale, winSel.Target.Frame, disp.DisplayId, winSel.Target.Title, winSel.Target.AppName, DateTimeOffset.Now);
+                }
+            }
+
             return await Task.Run(() => CaptureSync(selection, options), deadlineCts.Token);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)

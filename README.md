@@ -14,7 +14,7 @@ Built on **.NET 9 + Avalonia UI + SkiaSharp + Native Win32** (Option A). See [`d
   - **10 Paint Tools:** Pencil (`D`), Brush (`K` — Brush, Marker, Calligraphy 45° nib, seeded Airbrush), Eraser (`X` — Colour 2 or `Alt` transparent), Flood Fill (`G` — tolerance + 1px antialiased fringe + `Alt` global fill), Eyedropper (`I`), Rect & Free-form Pixel Select (`M`, `F`) with animated marching ants & Lift, Shapes Gallery (`S`), Polygon (`Y`), Bezier Curve (`U`).
   - **Layers Panel:** Show/hide, lock/unlock, rename, reorder, active layer opacity (transparency-group compositing), New Layer (`Ctrl+Shift+N`), Merge Down (`Ctrl+E`), Flatten Layer, Flatten All.
   - **Transforms & View Aids:** Rotate 90° CW/CCW/180°, Flip H/V (keeps text & bullets upright), Skew (live preview), Invert Colors, Resize, Expand Canvas, New Image dialog (`Ctrl+N`), Pixel Rulers (`Ctrl+Alt+R`), Adaptive Gridlines (`Ctrl+'`), Status Bar (`Ctrl+Alt+/`), Drag-and-Drop import, and Mac↔Windows-compatible `.screenshot.json` schema v2 sidecars.
-- **Settings & AtlasKit:** 5-tab Settings window (General, Hotkeys, Capture, Destinations, Editor) with immediate persistence, Export/Import settings JSON, automatic Windows Dark/Light theming from `design/tokens.json`, Atlas Suite EULA v1 on first launch, and AtlasSuite update notices.
+- **Settings & AtlasKit:** 5-tab Settings window (General, Hotkeys, Capture, Destinations, Editor) with immediate persistence, live **Appearance** selector (**System (Windows)**, **Atlas Dark**, **Atlas Light** in Settings › General and Editor View › Appearance), Export/Import settings JSON, Atlas Suite EULA v1 on first launch, and AtlasSuite update notices.
 
 ## Building & Testing from Source
 
@@ -30,9 +30,14 @@ dotnet run --project src\AtlasImage.App\AtlasImage.App.csproj
 # Launch with EULA pre-accepted (for UI automation)
 dotnet run --project src\AtlasImage.App\AtlasImage.App.csproj -- -atlas.eula.acceptedVersion 1
 
-# Package self-contained single-file portable zip (add -NativeAot if MSVC build tools are installed)
+# Package Inno Setup installer (.exe) + self-contained single-file portable zip
 .\scripts\release.ps1 -Version 1.0.0 -Runtime win-x64
+
+# Sync Windows release into dogbewX/AtlasSuite (release/win/)
+.\scripts\sync-suite.ps1 -Version 1.0.0
 ```
+
+See [`docs/RELEASING.md`](docs/RELEASING.md) for signing, NativeAOT, and release details.
 
 ## Solution Layout
 

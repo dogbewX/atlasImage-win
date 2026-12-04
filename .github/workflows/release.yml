@@ -18,7 +18,7 @@ jobs:
       - name: Run check suite
         shell: pwsh
         run: ./scripts/check.ps1
-      - name: Package win-x64 portable zip
+      - name: Package win-x64 installer & portable zip
         shell: pwsh
         run: |
           $ver = "${{ github.ref_name }}".TrimStart('v')
@@ -26,4 +26,6 @@ jobs:
       - name: Upload GitHub Release assets
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/*.zip
+          files: |
+            dist/*-setup-x64.exe
+            dist/*-win-x64.zip

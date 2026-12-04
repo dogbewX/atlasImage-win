@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Runtime.InteropServices;
 using AtlasImage.Core;
 using SkiaSharp;
 
@@ -7,9 +8,9 @@ namespace AtlasImage.Destinations;
 public sealed record EncodedImage(byte[] Data, ImageFormat Format, string? Note = null);
 
 /// <summary>
-/// Encodes ExportedImages in all 7 AtlasImage formats: PNG (with DPI), JPEG, HEIC (with PNG fallback),
-/// TIFF, GIF (white-flattened), BMP (white-flattened), and 1-page bitmap PDF.
-/// Fully self-contained and NativeAOT-safe.
+/// Encodes ExportedImages in all 7 AtlasImage formats:
+/// PNG (with pHYs DPI), JPEG (50-100%), HEIC (WIC HEIF codec with PNG fallback),
+/// TIFF (LZW-compressed), GIF (white-flattened), BMP (white-flattened), and 1-page bitmap PDF.
 /// </summary>
 public static class ImageEncoder
 {
@@ -20,11 +21,8 @@ public static class ImageEncoder
         {
             ImageFormat.Png => new EncodedImage(EncodePng(export.Image, scale), ImageFormat.Png),
             ImageFormat.Jpeg => new EncodedImage(EncodeJpeg(export.Image, export.JpegQuality), ImageFormat.Jpeg),
-            ImageFormat.Heic => new EncodedImage(
-                EncodePng(export.Image, scale),
-                ImageFormat.Png,
-                "HEIC encoding is not installed on this PC; saved as PNG."),
-            ImageFormat.Tiff => new EncodedImage(EncodeTiff(export.Image, scale), ImageFormat.Tiff),
+            ImageFormat.Heic => EncodeHeicOrFallback(export.Image, scale),
+            ImageFormat.Tiff => new EncodedImage(EncodeTiffLzw(export.Image, scale), ImageFormat.Tiff),
             ImageFormat.Gif => new EncodedImage(EncodeGif(export.Image), ImageFormat.Gif),
             ImageFormat.Bmp => new EncodedImage(EncodeBmp(export.Image, scale), ImageFormat.Bmp),
             ImageFormat.Pdf => new EncodedImage(EncodePdf(export.Image, scale), ImageFormat.Pdf),
@@ -87,6 +85,25 @@ public static class ImageEncoder
         return data.ToArray();
     }
 
+    private static EncodedImage EncodeHeicOrFallback(SKBitmap bitmap, double scale)
+    {
+        try
+        {
+            var heic = WicHeifEncoder.TryEncodeHeic(bitmap, scale);
+            if (heic is { Length: > 0 })
+                return new EncodedImage(heic, ImageFormat.Heic);
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("ImageEncoder", $"WIC HEIF encode unavailable: {ex.Message}");
+        }
+
+        return new EncodedImage(
+            EncodePng(bitmap, scale),
+            ImageFormat.Png,
+            "HEIC encoding is not installed on this PC; saved as PNG.");
+    }
+
     private static byte[] EncodePdf(SKBitmap bitmap, double scale)
     {
         var factor = (float)(scale > 0 ? scale : 1.0);
@@ -122,11 +139,9 @@ public static class ImageEncoder
         int ppm = (int)Math.Round(72.0 * scale / 0.0254);
 
         var buf = new byte[fileSize];
-        // BITMAPFILEHEADER
         buf[0] = (byte)'B'; buf[1] = (byte)'M';
         BinaryPrimitives.WriteInt32LittleEndian(buf.AsSpan(2), fileSize);
         BinaryPrimitives.WriteInt32LittleEndian(buf.AsSpan(10), 54);
-        // BITMAPINFOHEADER
         BinaryPrimitives.WriteInt32LittleEndian(buf.AsSpan(14), 40);
         BinaryPrimitives.WriteInt32LittleEndian(buf.AsSpan(18), w);
         BinaryPrimitives.WriteInt32LittleEndian(buf.AsSpan(22), h);
@@ -152,28 +167,39 @@ public static class ImageEncoder
     }
 
     /// <summary>
-    /// Baseline little-endian RGBA TIFF with DPI tags (opens in Windows Photos, Preview, Photoshop).
+    /// LZW-compressed (TIFF tag 259 = 5) little-endian RGBA TIFF with DPI metadata.
     /// </summary>
-    private static byte[] EncodeTiff(SKBitmap bitmap, double scale)
+    private static byte[] EncodeTiffLzw(SKBitmap bitmap, double scale)
     {
         int w = bitmap.Width, h = bitmap.Height;
-        int pixelBytes = w * h * 4;
+        var raw = new byte[w * h * 4];
+        int p = 0;
+        for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+        {
+            var c = bitmap.GetPixel(x, y);
+            raw[p++] = c.Red;
+            raw[p++] = c.Green;
+            raw[p++] = c.Blue;
+            raw[p++] = c.Alpha;
+        }
+
+        var compressed = CompressTiffLzw(raw);
         var dpiNum = (uint)Math.Round(72.0 * scale * 100);
         const uint dpiDen = 100;
 
-        using var ms = new MemoryStream(pixelBytes + 512);
+        using var ms = new MemoryStream(compressed.Length + 512);
         using var bw = new BinaryWriter(ms);
 
-        // Header: II, 42, offset to IFD (8)
         bw.Write((byte)'I'); bw.Write((byte)'I');
         bw.Write((ushort)42);
         bw.Write((uint)8);
 
         const ushort entryCount = 12;
         uint afterIfd = 8u + 2u + entryCount * 12u + 4u;
-        uint bitsOffset = afterIfd;           // 4 * ushort = 8 bytes
-        uint xResOffset = bitsOffset + 8u;    // 8 bytes
-        uint yResOffset = xResOffset + 8u;    // 8 bytes
+        uint bitsOffset = afterIfd;
+        uint xResOffset = bitsOffset + 8u;
+        uint yResOffset = xResOffset + 8u;
         uint pixelOffset = yResOffset + 8u;
 
         bw.Write(entryCount);
@@ -182,52 +208,101 @@ public static class ImageEncoder
             bw.Write(tag); bw.Write(type); bw.Write(count); bw.Write(valueOrOffset);
         }
 
-        WriteTag(256, 4, 1, (uint)w);                // ImageWidth
-        WriteTag(257, 4, 1, (uint)h);                // ImageLength
-        WriteTag(258, 3, 4, bitsOffset);             // BitsPerSample (8,8,8,8)
-        WriteTag(259, 3, 1, 1);                      // Compression = None (uncompressed baseline)
-        WriteTag(262, 3, 1, 2);                      // PhotometricInterpretation = RGB
-        WriteTag(273, 4, 1, pixelOffset);            // StripOffsets
-        WriteTag(277, 3, 1, 4);                      // SamplesPerPixel = 4 (RGBA)
-        WriteTag(278, 4, 1, (uint)h);                // RowsPerStrip
-        WriteTag(279, 4, 1, (uint)pixelBytes);       // StripByteCounts
-        WriteTag(282, 5, 1, xResOffset);             // XResolution
-        WriteTag(283, 5, 1, yResOffset);             // YResolution
-        WriteTag(338, 3, 1, 2);                      // ExtraSamples = Unassociated Alpha
-        bw.Write((uint)0); // next IFD = 0
+        WriteTag(256, 4, 1, (uint)w);
+        WriteTag(257, 4, 1, (uint)h);
+        WriteTag(258, 3, 4, bitsOffset);
+        WriteTag(259, 3, 1, 5); // Compression = LZW
+        WriteTag(262, 3, 1, 2); // RGB
+        WriteTag(273, 4, 1, pixelOffset);
+        WriteTag(277, 3, 1, 4); // RGBA
+        WriteTag(278, 4, 1, (uint)h);
+        WriteTag(279, 4, 1, (uint)compressed.Length);
+        WriteTag(282, 5, 1, xResOffset);
+        WriteTag(283, 5, 1, yResOffset);
+        WriteTag(338, 3, 1, 2);
+        bw.Write((uint)0);
 
-        // Extra values
         bw.Write((ushort)8); bw.Write((ushort)8); bw.Write((ushort)8); bw.Write((ushort)8);
         bw.Write(dpiNum); bw.Write(dpiDen);
         bw.Write(dpiNum); bw.Write(dpiDen);
-
-        var row = new byte[w * 4];
-        for (int y = 0; y < h; y++)
-        {
-            for (int x = 0; x < w; x++)
-            {
-                var c = bitmap.GetPixel(x, y);
-                int o = x * 4;
-                row[o] = c.Red;
-                row[o + 1] = c.Green;
-                row[o + 2] = c.Blue;
-                row[o + 3] = c.Alpha;
-            }
-            bw.Write(row);
-        }
+        bw.Write(compressed);
 
         return ms.ToArray();
     }
 
     /// <summary>
-    /// Standard GIF89a encoder (white-flattened, 6x6x6 web-safe + greyscale 256-color palette, LZW).
+    /// Standard TIFF 6.0 MSB-first LZW encoder (Clear=256, EOI=257, early bit-width step at 511/1023/2047).
     /// </summary>
+    private static byte[] CompressTiffLzw(byte[] input)
+    {
+        const int clearCode = 256;
+        const int eoiCode = 257;
+        using var ms = new MemoryStream(Math.Max(64, input.Length / 2));
+        uint bitBuf = 0;
+        int bitCount = 0;
+
+        void WriteCode(int code, int width)
+        {
+            bitBuf = (bitBuf << width) | (uint)code;
+            bitCount += width;
+            while (bitCount >= 8)
+            {
+                bitCount -= 8;
+                ms.WriteByte((byte)((bitBuf >> bitCount) & 0xFF));
+            }
+        }
+
+        var dict = new Dictionary<int, int>(4096);
+        int nextCode = 258;
+        int codeWidth = 9;
+        WriteCode(clearCode, codeWidth);
+
+        if (input.Length > 0)
+        {
+            int prefix = input[0];
+            for (int i = 1; i < input.Length; i++)
+            {
+                int k = input[i];
+                int key = (prefix << 8) | k;
+                if (dict.TryGetValue(key, out int found))
+                {
+                    prefix = found;
+                }
+                else
+                {
+                    WriteCode(prefix, codeWidth);
+                    if (nextCode < 4094)
+                    {
+                        dict[key] = nextCode++;
+                        if (nextCode == 511) codeWidth = 10;
+                        else if (nextCode == 1023) codeWidth = 11;
+                        else if (nextCode == 2047) codeWidth = 12;
+                    }
+                    else
+                    {
+                        WriteCode(clearCode, codeWidth);
+                        dict.Clear();
+                        nextCode = 258;
+                        codeWidth = 9;
+                    }
+                    prefix = k;
+                }
+            }
+            WriteCode(prefix, codeWidth);
+        }
+
+        WriteCode(eoiCode, codeWidth);
+        if (bitCount > 0)
+            ms.WriteByte((byte)((bitBuf << (8 - bitCount)) & 0xFF));
+
+        return ms.ToArray();
+    }
+
     private static byte[] EncodeGif(SKBitmap bitmap)
     {
         using var opaque = FlattenOnWhite(bitmap);
         int w = opaque.Width, h = opaque.Height;
 
-        // Build 256-entry palette: 6x6x6 color cube (216) + 40 greyscale ramp
         var palette = new byte[256 * 3];
         int idx = 0;
         for (int r = 0; r < 6; r++)
@@ -250,15 +325,13 @@ public static class ImageEncoder
 
         var indices = new byte[w * h];
         for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
         {
-            for (int x = 0; x < w; x++)
-            {
-                var c = opaque.GetPixel(x, y);
-                int r = (c.Red * 5 + 127) / 255;
-                int g = (c.Green * 5 + 127) / 255;
-                int b = (c.Blue * 5 + 127) / 255;
-                indices[y * w + x] = (byte)(r * 36 + g * 6 + b);
-            }
+            var c = opaque.GetPixel(x, y);
+            int r = (c.Red * 5 + 127) / 255;
+            int g = (c.Green * 5 + 127) / 255;
+            int b = (c.Blue * 5 + 127) / 255;
+            indices[y * w + x] = (byte)(r * 36 + g * 6 + b);
         }
 
         using var ms = new MemoryStream();
@@ -266,22 +339,20 @@ public static class ImageEncoder
         bw.Write("GIF89a"u8);
         bw.Write((ushort)w);
         bw.Write((ushort)h);
-        bw.Write((byte)0xF7); // Global color table, 8-bit, 256 colors
-        bw.Write((byte)0);    // bg index
-        bw.Write((byte)0);    // pixel aspect
+        bw.Write((byte)0xF7);
+        bw.Write((byte)0);
+        bw.Write((byte)0);
         bw.Write(palette);
 
-        // Image descriptor
         bw.Write((byte)0x2C);
         bw.Write((ushort)0); bw.Write((ushort)0);
         bw.Write((ushort)w); bw.Write((ushort)h);
         bw.Write((byte)0);
 
-        // LZW data (min code size = 8)
         bw.Write((byte)8);
         WriteGifLzw(bw, indices);
-        bw.Write((byte)0);    // block terminator
-        bw.Write((byte)0x3B); // GIF trailer
+        bw.Write((byte)0);
+        bw.Write((byte)0x3B);
         return ms.ToArray();
     }
 
@@ -361,14 +432,13 @@ public static class ImageEncoder
     private static byte[] InjectPngPhysChunk(byte[] png, double dpi)
     {
         if (png.Length < 33) return png;
-        // PNG signature (8) + IHDR chunk (4 len + 4 type + 13 data + 4 crc = 25) = 33
         uint ppm = (uint)Math.Max(1, Math.Round(dpi / 0.0254));
         var chunk = new byte[4 + 4 + 9 + 4];
         BinaryPrimitives.WriteUInt32BigEndian(chunk.AsSpan(0), 9);
         chunk[4] = (byte)'p'; chunk[5] = (byte)'H'; chunk[6] = (byte)'Y'; chunk[7] = (byte)'s';
         BinaryPrimitives.WriteUInt32BigEndian(chunk.AsSpan(8), ppm);
         BinaryPrimitives.WriteUInt32BigEndian(chunk.AsSpan(12), ppm);
-        chunk[16] = 1; // unit = meters
+        chunk[16] = 1;
         uint crc = Crc32(chunk.AsSpan(4, 13));
         BinaryPrimitives.WriteUInt32BigEndian(chunk.AsSpan(17), crc);
 
@@ -389,5 +459,58 @@ public static class ImageEncoder
                 crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320u : crc >> 1;
         }
         return ~crc;
+    }
+}
+
+/// <summary>
+/// Probes Windows Imaging Component (WIC) for an installed HEIF/HEIC encoder via WinRT BitmapEncoder.
+/// Returns null cleanly when Microsoft's HEIF Image Extensions codec is not installed.
+/// </summary>
+internal static class WicHeifEncoder
+{
+    public static byte[]? TryEncodeHeic(SKBitmap bitmap, double scale)
+    {
+        try
+        {
+            return TryEncodeAsync(bitmap, scale).GetAwaiter().GetResult();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static async Task<byte[]?> TryEncodeAsync(SKBitmap bitmap, double scale)
+    {
+        using var ras = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+        var encoder = await Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(
+            Windows.Graphics.Imaging.BitmapEncoder.HeifEncoderId, ras);
+
+        int w = bitmap.Width, h = bitmap.Height;
+        var bgra = new byte[w * h * 4];
+        int o = 0;
+        for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+        {
+            var c = bitmap.GetPixel(x, y);
+            bgra[o++] = c.Blue;
+            bgra[o++] = c.Green;
+            bgra[o++] = c.Red;
+            bgra[o++] = c.Alpha;
+        }
+
+        double dpi = 72.0 * (scale > 0 ? scale : 1.0);
+        encoder.SetPixelData(
+            Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8,
+            Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied,
+            (uint)w, (uint)h, dpi, dpi, bgra);
+        await encoder.FlushAsync();
+
+        ras.Seek(0);
+        var bytes = new byte[ras.Size];
+        using var reader = new Windows.Storage.Streams.DataReader(ras.GetInputStreamAt(0));
+        await reader.LoadAsync((uint)ras.Size);
+        reader.ReadBytes(bytes);
+        return bytes;
     }
 }

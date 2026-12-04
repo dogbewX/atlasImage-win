@@ -18,7 +18,7 @@ public static class EditorDialogs
     public static async Task<(int Width, int Height, double Scale, Rgba Background)?> ShowNewImageAsync(
         Window? owner, Rgba? secondaryColor)
     {
-        var isDark = AtlasTheme.IsSystemDarkMode();
+        var isDark = AtlasTheme.IsDark;
         var wBox = new NumericUpDown { Minimum = 1, Maximum = 16384, Value = SessionViewPrefs.LastNewWidth, Width = 120 };
         var hBox = new NumericUpDown { Minimum = 1, Maximum = 16384, Value = SessionViewPrefs.LastNewHeight, Width = 120 };
         var retinaBox = new CheckBox { Content = "HiDPI (@2x) — doubles pixel density", IsChecked = SessionViewPrefs.LastNewRetina };
@@ -102,7 +102,7 @@ public static class EditorDialogs
 
     public static async Task<(int Width, int Height)?> ShowResizeAsync(Window owner, int curW, int curH)
     {
-        var isDark = AtlasTheme.IsSystemDarkMode();
+        var isDark = AtlasTheme.IsDark;
         bool updating = false;
         double ratio = curW > 0 && curH > 0 ? (double)curW / curH : 1.0;
 
@@ -159,7 +159,7 @@ public static class EditorDialogs
 
     public static async Task<(int PadPx, Rgba Fill)?> ShowExpandCanvasAsync(Window owner, int defaultPad, Rgba color2)
     {
-        var isDark = AtlasTheme.IsSystemDarkMode();
+        var isDark = AtlasTheme.IsDark;
         var padBox = new NumericUpDown { Minimum = 1, Maximum = 2000, Increment = 5, Value = defaultPad, Width = 120 };
         var bgCombo = new ComboBox { Width = 160 };
         bgCombo.Items.Add("White");
@@ -205,7 +205,7 @@ public static class EditorDialogs
 
     public static async Task<(double H, double V)?> ShowSkewAsync(Window owner, Document doc, Rgba fill)
     {
-        var isDark = AtlasTheme.IsSystemDarkMode();
+        var isDark = AtlasTheme.IsDark;
         var hBox = new NumericUpDown { Minimum = -89, Maximum = 89, Value = 0, Width = 100 };
         var vBox = new NumericUpDown { Minimum = -89, Maximum = 89, Value = 0, Width = 100 };
         var previewImg = new Image { MaxWidth = 280, MaxHeight = 160, Stretch = Stretch.Uniform };
@@ -262,7 +262,7 @@ public static class EditorDialogs
 
     public static async Task<(bool Confirmed, bool DontAskAgain)> ShowFlattenConfirmAsync(Window owner, string actionName)
     {
-        var isDark = AtlasTheme.IsSystemDarkMode();
+        var isDark = AtlasTheme.IsDark;
         var dontAsk = new CheckBox { Content = "Don't ask again in this window" };
         bool confirmed = false;
 
@@ -298,7 +298,7 @@ public static class EditorDialogs
 
     public static async Task<(ImageFormat Format, double JpegQuality)?> ShowSaveFormatOptionsAsync(Window owner, ImageFormat initial, double initialQuality)
     {
-        var isDark = AtlasTheme.IsSystemDarkMode();
+        var isDark = AtlasTheme.IsDark;
         var formats = Enum.GetValues<ImageFormat>();
         var combo = new ComboBox { Width = 150 };
         foreach (var f in formats) combo.Items.Add(f.ToString().ToUpperInvariant());
@@ -346,5 +346,40 @@ public static class EditorDialogs
 
         await dlg.ShowDialog(owner);
         return result;
+    }
+
+    public static async Task<bool?> ShowEnlargeCanvasPromptAsync(Window owner, int pastedW, int pastedH, int curW, int curH)
+    {
+        var isDark = AtlasTheme.IsDark;
+        bool? choice = null;
+        var enlargeBtn = new Button { Content = "Enlarge Canvas", IsDefault = true, Background = AtlasDesignTokens.Accent.ForTheme(isDark).ToBrush(), Foreground = AtlasDesignTokens.OnAccent.ForTheme(isDark).ToBrush() };
+        var keepBtn = new Button { Content = "Keep Size" };
+        var cancelBtn = new Button { Content = "Cancel", IsCancel = true };
+
+        var dlg = new Window
+        {
+            Title = "Pasted Image Larger Than Canvas",
+            Width = 420,
+            Height = 185,
+            CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = new StackPanel
+            {
+                Margin = new Thickness(AtlasSpacing.S20),
+                Spacing = AtlasSpacing.S12,
+                Children =
+                {
+                    new TextBlock { Text = $"The pasted image ({pastedW} × {pastedH} px) is larger than the current canvas ({curW} × {curH} px). Enlarge the canvas to fit?", TextWrapping = TextWrapping.Wrap },
+                    new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8, Children = { cancelBtn, keepBtn, enlargeBtn } }
+                }
+            }
+        };
+        AtlasTheme.ApplyWindowChrome(dlg);
+        enlargeBtn.Click += (_, _) => { choice = true; dlg.Close(); };
+        keepBtn.Click += (_, _) => { choice = false; dlg.Close(); };
+        cancelBtn.Click += (_, _) => { choice = null; dlg.Close(); };
+
+        await dlg.ShowDialog(owner);
+        return choice;
     }
 }

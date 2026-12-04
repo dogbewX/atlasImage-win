@@ -27,7 +27,7 @@ public sealed class ToastNotificationWindow : Window
         Background = Brushes.Transparent;
         TransparencyLevelHint = [WindowTransparencyLevel.Transparent];
 
-        var isDark = AtlasTheme.IsSystemDarkMode();
+        var isDark = AtlasTheme.IsDark;
         var surface = AtlasDesignTokens.Surface.ForTheme(isDark).ToBrush();
         var border = AtlasDesignTokens.Border.ForTheme(isDark).ToBrush();
         var ink = AtlasDesignTokens.Ink.ForTheme(isDark).ToBrush();

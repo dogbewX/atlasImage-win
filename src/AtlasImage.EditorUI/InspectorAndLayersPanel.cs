@@ -17,7 +17,7 @@ namespace AtlasImage.EditorUI;
 public sealed class InspectorPanel : Border
 {
     private readonly EditorState _state;
-    private readonly bool _isDark;
+    private bool _isDark;
     private readonly StackPanel _layersList;
     private readonly Slider _layerOpacitySlider;
     private readonly TextBlock _layerOpacityLabel;
@@ -29,12 +29,19 @@ public sealed class InspectorPanel : Border
     public InspectorPanel(EditorState state)
     {
         _state = state;
-        _isDark = AtlasTheme.IsSystemDarkMode();
+        _isDark = AtlasTheme.IsDark;
 
         Width = AtlasLayout.InspectorWidth;
-        Background = AtlasDesignTokens.Chrome.ForTheme(_isDark).ToBrush();
-        BorderBrush = AtlasDesignTokens.Border.ForTheme(_isDark).ToBrush();
-        BorderThickness = new Thickness(1, 0, 0, 0);
+        ApplyThemeBrushes();
+        AtlasTheme.ThemeChanged += dark =>
+        {
+            _isDark = dark;
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                ApplyThemeBrushes();
+                Refresh();
+            });
+        };
 
         var root = new StackPanel
         {
@@ -122,6 +129,13 @@ public sealed class InspectorPanel : Border
 
         _state.StateChanged += Refresh;
         Refresh();
+    }
+
+    private void ApplyThemeBrushes()
+    {
+        Background = AtlasDesignTokens.Chrome.ForTheme(_isDark).ToBrush();
+        BorderBrush = AtlasDesignTokens.Border.ForTheme(_isDark).ToBrush();
+        BorderThickness = new Thickness(1, 0, 0, 0);
     }
 
     public void Refresh()

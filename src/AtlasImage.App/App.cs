@@ -25,6 +25,7 @@ namespace AtlasImage.App;
 public sealed class App : Application
 {
     private Services? _services;
+    private EditorLauncherImpl? _editorLauncher;
     private Win32HotkeyService? _winHotkeys;
     private CaptureCoordinator? _coordinator;
     private TrayIcon? _trayIcon;
@@ -45,7 +46,13 @@ public sealed class App : Application
     public override void Initialize()
     {
         Styles.Add(new Avalonia.Themes.Fluent.FluentTheme());
-        AtlasTheme.ApplyToApplication(this);
+        var mode = AppSettings.Shared.Appearance;
+        AtlasTheme.ApplyToApplication(this, mode switch
+        {
+            AppearanceMode.Dark => true,
+            AppearanceMode.Light => false,
+            _ => null
+        });
     }
 
     public override void OnFrameworkInitializationCompleted()
@@ -96,7 +103,8 @@ public sealed class App : Application
             });
         };
 
-        var editorLauncher = new EditorLauncherImpl(settings, notifier);
+        _editorLauncher = new EditorLauncherImpl(settings, notifier);
+        var editorLauncher = _editorLauncher;
         var destinations = new List<IDestination>
         {
             new EditorDestination(editorLauncher),
@@ -196,6 +204,26 @@ public sealed class App : Application
         menu.Add(new NativeMenuItemSeparator());
         menu.Add(Item("New Image…", null, () => _services.Editor.OpenNewBlank()));
         menu.Add(Item("Open Image…", null, async () => await OpenImageFromTrayAsync()));
+        var recentSub = new NativeMenu();
+        if (_services.Settings.RecentFiles.Count == 0)
+        {
+            recentSub.Add(new NativeMenuItem("(Empty)") { IsEnabled = false });
+        }
+        else
+        {
+            foreach (var rf in _services.Settings.RecentFiles)
+            {
+                var p = rf;
+                var rmi = new NativeMenuItem(Path.GetFileName(p));
+                rmi.Click += (_, _) => { if (File.Exists(p)) _services.Editor.OpenFile(p); };
+                recentSub.Add(rmi);
+            }
+            recentSub.Add(new NativeMenuItemSeparator());
+            var clearRecent = new NativeMenuItem("Clear Menu");
+            clearRecent.Click += (_, _) => _services.Settings.ClearRecentFiles();
+            recentSub.Add(clearRecent);
+        }
+        menu.Add(new NativeMenuItem("Open Recent") { Menu = recentSub });
         menu.Add(Item("Open Clipboard Image in Editor", ShortcutAction.OpenEditorFromClipboard, () => _services.Editor.OpenFromClipboard()));
 
         menu.Add(new NativeMenuItemSeparator());
@@ -337,6 +365,8 @@ public sealed class App : Application
                     ShowUpdateDialog(pres.Info);
                     break;
                 case UpdatePresentationKind.BannerOnly when pres.Info is not null:
+                    _editorLauncher?.ShowUpdateBanner(pres.Info.Version, () =>
+                        Process.Start(new ProcessStartInfo(pres.Info.DownloadUrl.ToString()) { UseShellExecute = true }));
                     _services.Notifier.Notify("Update Available", $"{Product.Name} {pres.Info.Version} is available.");
                     break;
                 case UpdatePresentationKind.Message when !string.IsNullOrEmpty(pres.Message):
@@ -348,7 +378,7 @@ public sealed class App : Application
 
     private void ShowUpdateDialog(UpdateInfo info)
     {
-        var isDark = AtlasTheme.IsSystemDarkMode();
+        var isDark = AtlasTheme.IsDark;
         var dlBtn = new Button { Content = "Download", Background = AtlasDesignTokens.Accent.ForTheme(isDark).ToBrush(), Foreground = AtlasDesignTokens.OnAccent.ForTheme(isDark).ToBrush(), IsDefault = true };
         var laterBtn = new Button { Content = "Later", IsCancel = true };
         var skipBtn = new Button { Content = "Skip This Version" };
@@ -382,7 +412,7 @@ public sealed class App : Application
 
     private static void ShowAlert(string title, string message)
     {
-        var isDark = AtlasTheme.IsSystemDarkMode();
+        var isDark = AtlasTheme.IsDark;
         var ok = new Button { Content = "OK", MinWidth = 80, HorizontalAlignment = HorizontalAlignment.Right, IsDefault = true, IsCancel = true };
         var dlg = new Window
         {

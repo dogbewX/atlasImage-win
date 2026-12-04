@@ -8,6 +8,7 @@ using Avalonia.Threading;
 using AtlasImage.Annotations;
 using AtlasImage.Core;
 using AtlasImage.Destinations;
+using AtlasKitWin.Controls;
 using AtlasKitWin.Theme;
 using AtlasKitWin.Tokens;
 using SkiaSharp;
@@ -26,8 +27,12 @@ public sealed class EditorWindow : Window
     private readonly IReadOnlyList<IDestination> _destinations;
     private readonly IEditorLauncher _launcher;
     private readonly INotifier _notifier;
-    private readonly bool _isDark;
+    private bool _isDark;
 
+    private readonly Menu _menuBar;
+    private readonly Border _toolbarBar;
+    private readonly Border _updateBannerHost;
+    private readonly Border _hintHost;
     private readonly EditorCanvasControl _canvas;
     private readonly ScrollViewer _scrollViewer;
     private readonly InspectorPanel _inspector;
@@ -57,7 +62,7 @@ public sealed class EditorWindow : Window
         _destinations = destinations;
         _launcher = launcher;
         _notifier = notifier;
-        _isDark = AtlasTheme.IsSystemDarkMode();
+        _isDark = AtlasTheme.IsDark;
         _state = new EditorState(document, settings, sourcePath, subtitle);
 
         ShowInTaskbar = settings.ShowInTaskbar;
@@ -66,7 +71,7 @@ public sealed class EditorWindow : Window
         Width = Math.Clamp(document.CanvasSize.Width + 360, 960, 1480);
         Height = Math.Clamp(document.CanvasSize.Height + 190, 640, 940);
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        AtlasTheme.ApplyWindowChrome(this, _isDark);
+        AtlasTheme.ApplyWindowChrome(this);
 
         // Enable Drag-and-drop of image files onto editor window
         DragDrop.SetAllowDrop(this, true);
@@ -75,15 +80,20 @@ public sealed class EditorWindow : Window
         var dock = new DockPanel();
 
         // 1. Top Menu Bar
-        var menu = BuildMenuBar();
-        DockPanel.SetDock(menu, Dock.Top);
-        dock.Children.Add(menu);
+        _menuBar = BuildMenuBar();
+        DockPanel.SetDock(_menuBar, Dock.Top);
+        dock.Children.Add(_menuBar);
+
+        // 1b. Optional AtlasKit UpdateBanner host
+        _updateBannerHost = new Border { IsVisible = false };
+        DockPanel.SetDock(_updateBannerHost, Dock.Top);
+        dock.Children.Add(_updateBannerHost);
 
         // 2. 44px AtlasKit Unified Toolbar
         (_c1Swatch, _c2Swatch) = (MakeColorChip(true), MakeColorChip(false));
-        var toolbar = BuildToolbar();
-        DockPanel.SetDock(toolbar, Dock.Top);
-        dock.Children.Add(toolbar);
+        _toolbarBar = BuildToolbar();
+        DockPanel.SetDock(_toolbarBar, Dock.Top);
+        dock.Children.Add(_toolbarBar);
 
         // 3. Bottom Status Bar (28px) + Tool Hints
         _cursorStatus = MonoLabel("—");
@@ -101,15 +111,15 @@ public sealed class EditorWindow : Window
             Margin = new Thickness(AtlasSpacing.S10, 3),
             IsVisible = _settings.ShowTextHints
         };
-        var hintHost = new Border
+        _hintHost = new Border
         {
             Background = AtlasDesignTokens.SurfaceMuted.ForTheme(_isDark).ToBrush(),
             BorderBrush = AtlasDesignTokens.Border.ForTheme(_isDark).ToBrush(),
             BorderThickness = new Thickness(0, 1, 0, 0),
             Child = _hintBar
         };
-        DockPanel.SetDock(hintHost, Dock.Bottom);
-        dock.Children.Add(hintHost);
+        DockPanel.SetDock(_hintHost, Dock.Bottom);
+        dock.Children.Add(_hintHost);
 
         // 4. Right Inspector + Layers Panel
         _inspector = new InspectorPanel(_state) { IsVisible = SessionViewPrefs.ShowInspector };
@@ -118,6 +128,7 @@ public sealed class EditorWindow : Window
 
         // 5. Center Canvas + Rulers
         _canvas = new EditorCanvasControl(_state);
+        _canvas.ContextMenu = BuildCanvasContextMenu();
         _canvas.ZoomWheelRequested += factor => _state.SetZoom(_state.Zoom * factor);
 
         _scrollViewer = new ScrollViewer
@@ -178,7 +189,55 @@ public sealed class EditorWindow : Window
         Content = dock;
 
         _state.StateChanged += RefreshChrome;
-        Closed += (_, _) => _canvas.StopTimers();
+        Action<bool> onTheme = dark => Dispatcher.UIThread.Post(() => ApplyTheme(dark));
+        Action<string> onSetting = key =>
+        {
+            if (key == "showInTaskbar")
+                Dispatcher.UIThread.Post(() => ShowInTaskbar = _settings.ShowInTaskbar);
+        };
+        AtlasTheme.ThemeChanged += onTheme;
+        _settings.SettingChanged += onSetting;
+        Closed += (_, _) =>
+        {
+            AtlasTheme.ThemeChanged -= onTheme;
+            _settings.SettingChanged -= onSetting;
+            _canvas.StopTimers();
+        };
+        RefreshChrome();
+    }
+
+    public void ShowUpdateBanner(string version, Action onDownload)
+    {
+        _updateBannerHost.Child = new UpdateBanner(
+            Product.Name,
+            version,
+            onDownload,
+            onDismiss: () => _updateBannerHost.IsVisible = false,
+            forceDark: _isDark);
+        _updateBannerHost.IsVisible = true;
+    }
+
+    private void ApplyTheme(bool dark)
+    {
+        _isDark = dark;
+        var chrome = AtlasDesignTokens.Chrome.ForTheme(_isDark).ToBrush();
+        var border = AtlasDesignTokens.Border.ForTheme(_isDark).ToBrush();
+        var surface = AtlasDesignTokens.Surface.ForTheme(_isDark).ToBrush();
+        var surfaceMuted = AtlasDesignTokens.SurfaceMuted.ForTheme(_isDark).ToBrush();
+        var muted = AtlasDesignTokens.InkMuted.ForTheme(_isDark).ToBrush();
+
+        _menuBar.Background = chrome;
+        _toolbarBar.Background = chrome;
+        _toolbarBar.BorderBrush = border;
+        _statusBar.Background = chrome;
+        _statusBar.BorderBrush = border;
+        _hintHost.Background = surfaceMuted;
+        _hintHost.BorderBrush = border;
+        _hintBar.Foreground = muted;
+        _scrollViewer.Background = surface;
+        _rulerCorner.Background = chrome;
+        _topRuler.SetDark(_isDark);
+        _leftRuler.SetDark(_isDark);
         RefreshChrome();
     }
 
@@ -247,9 +306,14 @@ public sealed class EditorWindow : Window
         var layer = new MenuItem { Header = "_Layer" };
         layer.Items.Add(MItem("New Layer", "Ctrl+Shift+N", () => _state.Commit(DocumentOps.AddLayer(_state.Document))));
         layer.Items.Add(MItem("Delete Layer", "", () => _state.Commit(DocumentOps.DeleteLayer(_state.Document, _state.Document.ActiveLayerId))));
+        layer.Items.Add(MItem("Rename Layer…", "", PromptRenameActiveLayer));
         layer.Items.Add(MItem("Merge Down", "Ctrl+E", () => _state.Commit(DocumentOps.MergeLayerDown(_state.Document, _state.Document.ActiveLayerId))));
         layer.Items.Add(MItem("Flatten Layer", "", () => _state.Commit(DocumentOps.FlattenLayer(_state.Document, _state.Document.ActiveLayerId))));
         layer.Items.Add(MItem("Flatten All", "", () => _state.Commit(DocumentOps.FlattenAll(_state.Document))));
+        layer.Items.Add(new Separator());
+        var moveToLayer = new MenuItem { Header = "Move to Layer" };
+        moveToLayer.SubmenuOpened += (_, _) => PopulateMoveToLayerMenu(moveToLayer);
+        layer.Items.Add(moveToLayer);
         layer.Items.Add(new Separator());
         layer.Items.Add(MItem("Show / Hide Active Layer", "", () =>
         {
@@ -284,6 +348,12 @@ public sealed class EditorWindow : Window
         view.Items.Add(MItem("Show / Hide Rulers", "Ctrl+Alt+R", ToggleRulers));
         view.Items.Add(MItem("Show / Hide Gridlines", "Ctrl+'", ToggleGridlines));
         view.Items.Add(MItem("Show / Hide Status Bar", "Ctrl+Alt+/", ToggleStatusBar));
+        view.Items.Add(new Separator());
+        var appearanceMenu = new MenuItem { Header = "Appearance" };
+        appearanceMenu.Items.Add(MItem("System (Windows)", "", () => SetAppearance(AppearanceMode.System)));
+        appearanceMenu.Items.Add(MItem("Atlas Dark", "", () => SetAppearance(AppearanceMode.Dark)));
+        appearanceMenu.Items.Add(MItem("Atlas Light", "", () => SetAppearance(AppearanceMode.Light)));
+        view.Items.Add(appearanceMenu);
 
         menu.Items.Add(file);
         menu.Items.Add(edit);
@@ -693,9 +763,80 @@ public sealed class EditorWindow : Window
         if (clip is null) return;
         using var bmp = clip.Value.Bitmap;
         var scale = _state.Document.Image.Scale > 0 ? _state.Document.Image.Scale : 1.0;
-        bool enlarge = bmp.Width / scale > _state.Document.CanvasSize.Width || bmp.Height / scale > _state.Document.CanvasSize.Height;
+        bool larger = bmp.Width / scale > _state.Document.CanvasSize.Width || bmp.Height / scale > _state.Document.CanvasSize.Height;
+        bool enlarge = false;
+        if (larger)
+        {
+            var choice = await EditorDialogs.ShowEnlargeCanvasPromptAsync(
+                this, bmp.Width, bmp.Height, _state.Document.Image.PixelWidth, _state.Document.Image.PixelHeight);
+            if (choice is null) return;
+            enlarge = choice.Value;
+        }
         _state.PasteIntoActiveLayer(bmp, enlargeCanvasIfLarger: enlarge);
-        await Task.CompletedTask;
+    }
+
+    private void SetAppearance(AppearanceMode mode)
+    {
+        _settings.Appearance = mode;
+        AtlasTheme.SetAppearance(mode switch { AppearanceMode.Dark => true, AppearanceMode.Light => false, _ => null });
+    }
+
+    private void PromptRenameActiveLayer()
+    {
+        var active = _state.Document.ActiveLayer;
+        if (active is null) return;
+        var box = new TextBox { Text = active.Name, MinWidth = 220 };
+        var ok = new Button { Content = "Rename", IsDefault = true };
+        var dlg = new Window
+        {
+            Title = "Rename Layer",
+            Width = 300,
+            Height = 130,
+            CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = new StackPanel { Margin = new Thickness(16), Spacing = 10, Children = { box, ok } }
+        };
+        AtlasTheme.ApplyWindowChrome(dlg);
+        ok.Click += (_, _) =>
+        {
+            if (!string.IsNullOrWhiteSpace(box.Text))
+                _state.Commit(DocumentOps.RenameLayer(_state.Document, active.Id, box.Text));
+            dlg.Close();
+        };
+        dlg.ShowDialog(this);
+    }
+
+    private void PopulateMoveToLayerMenu(MenuItem parent)
+    {
+        parent.Items.Clear();
+        bool hasSel = _state.SelectedIds.Count > 0;
+        for (int i = _state.Document.Layers.Count - 1; i >= 0; i--)
+        {
+            var l = _state.Document.Layers[i];
+            var mi = new MenuItem { Header = l.Name, IsEnabled = hasSel };
+            mi.Click += (_, _) => _state.Commit(DocumentOps.MoveItemsToLayer(_state.Document, _state.SelectedIds, l.Id));
+            parent.Items.Add(mi);
+        }
+    }
+
+    private ContextMenu BuildCanvasContextMenu()
+    {
+        var cm = new ContextMenu();
+        var moveTo = new MenuItem { Header = "Move to Layer" };
+        moveTo.SubmenuOpened += (_, _) => PopulateMoveToLayerMenu(moveTo);
+        cm.Items.Add(moveTo);
+        cm.Items.Add(new Separator());
+        cm.Items.Add(MItem("Duplicate", "Ctrl+D", () => _state.DuplicateSelection()));
+        cm.Items.Add(MItem("Bring Forward", "Ctrl+]", () => _state.Commit(DocumentOps.ReorderZ(_state.Document, _state.SelectedIds, 1))));
+        cm.Items.Add(MItem("Send Backward", "Ctrl+[", () => _state.Commit(DocumentOps.ReorderZ(_state.Document, _state.SelectedIds, -1))));
+        cm.Items.Add(MItem("Delete", "Del", () => _state.DeleteSelectedOrPixelSelection()));
+        cm.Opening += (_, e) =>
+        {
+            // Only show object context menu when Select tool is active and objects are selected
+            if (_state.ActiveTool != EditorTool.Select || _state.SelectedIds.Count == 0)
+                e.Cancel = true;
+        };
+        return cm;
     }
 
     private async Task ResizeAsync()
@@ -863,14 +1004,16 @@ internal sealed class RulerControl(bool isHorizontal, bool isDark) : Control
 {
     private double _zoom = 1.0;
     private double? _marker;
+    private bool _isDark = isDark;
 
+    public void SetDark(bool dark) { _isDark = dark; InvalidateVisual(); }
     public void SetScale(double zoom) { _zoom = Math.Max(0.1, zoom); InvalidateVisual(); }
     public void SetMarker(double? pos) { _marker = pos; InvalidateVisual(); }
 
     public override void Render(DrawingContext context)
     {
-        var bg = AtlasDesignTokens.Chrome.ForTheme(isDark).ToBrush();
-        var pen = new Pen(AtlasDesignTokens.InkMuted.ForTheme(isDark).ToBrush(), 1);
+        var bg = AtlasDesignTokens.Chrome.ForTheme(_isDark).ToBrush();
+        var pen = new Pen(AtlasDesignTokens.InkMuted.ForTheme(_isDark).ToBrush(), 1);
         context.FillRectangle(bg, new Rect(0, 0, Bounds.Width, Bounds.Height));
 
         double step = _zoom >= 2 ? 25 : _zoom >= 0.5 ? 50 : 100;
@@ -884,7 +1027,7 @@ internal sealed class RulerControl(bool isHorizontal, bool isDark) : Control
 
         if (_marker is { } m)
         {
-            var accentPen = new Pen(AtlasDesignTokens.Accent.ForTheme(isDark).ToBrush(), 1.5);
+            var accentPen = new Pen(AtlasDesignTokens.Accent.ForTheme(_isDark).ToBrush(), 1.5);
             if (isHorizontal) context.DrawLine(accentPen, new Point(m, 0), new Point(m, 20));
             else context.DrawLine(accentPen, new Point(0, m), new Point(20, m));
         }
@@ -970,9 +1113,25 @@ public sealed class EditorLauncherImpl : IEditorLauncher
         return true;
     }
 
+    private string? _bannerVersion;
+    private Action? _bannerDownload;
+
+    public void ShowUpdateBanner(string version, Action onDownload)
+    {
+        _bannerVersion = version;
+        _bannerDownload = onDownload;
+        Dispatcher.UIThread.Post(() =>
+        {
+            foreach (var w in _openWindows)
+                w.ShowUpdateBanner(version, onDownload);
+        });
+    }
+
     private void LaunchWindow(Document doc, string? sourcePath, string? subtitle)
     {
         var win = new EditorWindow(doc, _settings, _destinations, this, _notifier, sourcePath, subtitle);
+        if (_bannerVersion is not null && _bannerDownload is not null)
+            win.ShowUpdateBanner(_bannerVersion, _bannerDownload);
         _openWindows.Add(win);
         win.Closed += (_, _) => _openWindows.Remove(win);
         win.Show();

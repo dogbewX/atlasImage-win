@@ -200,14 +200,71 @@ public sealed class ShareDestination : IDestination
     public string Glyph => "↗";
     public char? KeyEquivalent => null;
 
-    public Task<DestinationResult> PerformAsync(ExportedImage export, CancellationToken ct = default)
+    public async Task<DestinationResult> PerformAsync(ExportedImage export, CancellationToken ct = default)
     {
         var tempPath = ImageEncoder.WriteTemporaryFile(export);
-        // Copy to clipboard + reveal temp file in Explorer so user can share immediately into any app
+        if (await TryShowWindowsShareSheetAsync(tempPath, export.SuggestedFilename))
+            return DestinationResult.Done("Opened Share sheet", tempPath);
+
+        // Graceful fallback if WinRT Share UI cannot be invoked on current window context
         Win32Clipboard.SetImage(export.Image, export.Scale);
         WinNotifier.RevealInExplorer(tempPath);
-        return Task.FromResult(DestinationResult.Done("Ready to share", tempPath));
+        return DestinationResult.Done("Ready to share", tempPath);
     }
+
+    private static async Task<bool> TryShowWindowsShareSheetAsync(string filePath, string title)
+    {
+        try
+        {
+            var hwnd = GetForegroundWindow();
+            if (hwnd == IntPtr.Zero) return false;
+
+            var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(filePath);
+            var interop = WinRT.CastExtensions.As<IDataTransferManagerInterop>(
+                Windows.ApplicationModel.DataTransfer.DataTransferManager.As<IUnknownPlaceholder>());
+            var iid = new Guid("A5CAEE9B-8708-49D1-8D36-67D25A8DA00C"); // IDataTransferManager
+            var ptr = interop.GetForWindow(hwnd, ref iid);
+            if (ptr == IntPtr.Zero) return false;
+
+            var dtm = WinRT.MarshalInterface<Windows.ApplicationModel.DataTransfer.DataTransferManager>.FromAbi(ptr);
+            Marshal.Release(ptr);
+
+            void Handler(Windows.ApplicationModel.DataTransfer.DataTransferManager sender, Windows.ApplicationModel.DataTransfer.DataRequestedEventArgs args)
+            {
+                sender.DataRequested -= Handler;
+                var data = args.Request.Data;
+                data.Properties.Title = title;
+                data.SetStorageItems([file]);
+                data.SetBitmap(Windows.Storage.Streams.RandomAccessStreamReference.CreateFromFile(file));
+            }
+
+            dtm.DataRequested += Handler;
+            interop.ShowShareUIForWindow(hwnd);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("Share", $"Native Windows Share Sheet unavailable, using fallback: {ex.Message}");
+            return false;
+        }
+    }
+
+    [ComImport]
+    [Guid("00000000-0000-0000-C000-000000000046")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IUnknownPlaceholder { }
+
+    [ComImport]
+    [Guid("3A3DCD6C-3EAB-43DC-BCDE-45671CE800C8")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IDataTransferManagerInterop
+    {
+        IntPtr GetForWindow([In] IntPtr appWindow, [In] ref Guid riid);
+        void ShowShareUIForWindow([In] IntPtr appWindow);
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
 }
 
 public sealed class PrintDestination : IDestination

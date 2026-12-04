@@ -33,7 +33,7 @@ public sealed class HotkeyRecorderControl : Button
 
     public HotkeyRecorderControl(HotkeyCombo? initial)
     {
-        _isDark = AtlasTheme.IsSystemDarkMode();
+        _isDark = AtlasTheme.IsDark;
         _combo = initial;
         MinWidth = 148;
         Height = 28;

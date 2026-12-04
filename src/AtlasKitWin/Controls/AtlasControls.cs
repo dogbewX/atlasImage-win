@@ -21,7 +21,7 @@ public sealed class KeyBadge : Border
 {
     public KeyBadge(string? shortcut, bool? forceDark = null)
     {
-        var isDark = forceDark ?? AtlasTheme.IsSystemDarkMode();
+        var isDark = forceDark ?? AtlasTheme.IsDark;
         if (string.IsNullOrWhiteSpace(shortcut))
         {
             Background = Brushes.Transparent;
@@ -55,7 +55,7 @@ public sealed class DestinationTile : Button
 {
     public DestinationTile(string title, string glyph, string? key, Action onClick, bool? forceDark = null)
     {
-        var isDark = forceDark ?? AtlasTheme.IsSystemDarkMode();
+        var isDark = forceDark ?? AtlasTheme.IsDark;
         Width = AtlasLayout.DestinationTileWidth;
         Height = AtlasLayout.DestinationTileHeight;
         Padding = new Thickness(0);
@@ -113,7 +113,7 @@ public sealed class UpdateBanner : Border
 {
     public UpdateBanner(string appName, string version, Action onDownload, Action onDismiss, bool? forceDark = null)
     {
-        var isDark = forceDark ?? AtlasTheme.IsSystemDarkMode();
+        var isDark = forceDark ?? AtlasTheme.IsDark;
         Height = AtlasLayout.BarHeight;
         Background = AtlasDesignTokens.Chrome.ForTheme(isDark).ToBrush();
         BorderBrush = AtlasDesignTokens.Border.ForTheme(isDark).ToBrush();
@@ -177,7 +177,7 @@ public sealed class CollapsibleSection : StackPanel
 
     public CollapsibleSection(string title, Control body, bool defaultExpanded = true, Action<bool>? onToggle = null, bool? forceDark = null)
     {
-        var isDark = forceDark ?? AtlasTheme.IsSystemDarkMode();
+        var isDark = forceDark ?? AtlasTheme.IsDark;
         _expanded = defaultExpanded;
         Spacing = AtlasSpacing.S4;
 

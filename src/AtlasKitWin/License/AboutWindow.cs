@@ -28,7 +28,7 @@ public sealed class AboutWindow : Window
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
 
-        var isDark = AtlasTheme.IsSystemDarkMode();
+        var isDark = AtlasTheme.IsDark;
         AtlasTheme.ApplyWindowChrome(this, isDark);
 
         var ink = AtlasDesignTokens.Ink.ForTheme(isDark).ToBrush();
