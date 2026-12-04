@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net9.0-windows10.0.19041.0</TargetFramework>
+    <RootNamespace>AtlasKitWin</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" />
+    <PackageReference Include="Avalonia.Themes.Fluent" />
+    <PackageReference Include="SkiaSharp" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\design\tokens.json" Link="Resources\tokens.json" LogicalName="AtlasKitWin.Resources.tokens.json" />
+    <EmbeddedResource Include="..\..\LICENSE.md" Link="Resources\EULA.md" LogicalName="AtlasKitWin.Resources.EULA.md" />
+  </ItemGroup>
+</Project>

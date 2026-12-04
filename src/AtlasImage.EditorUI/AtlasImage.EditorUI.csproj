@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net9.0-windows10.0.19041.0</TargetFramework>
+    <RootNamespace>AtlasImage.EditorUI</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\AtlasImage.Core\AtlasImage.Core.csproj" />
+    <ProjectReference Include="..\AtlasImage.Annotations\AtlasImage.Annotations.csproj" />
+    <ProjectReference Include="..\AtlasImage.Destinations\AtlasImage.Destinations.csproj" />
+    <ProjectReference Include="..\AtlasKitWin\AtlasKitWin.csproj" />
+    <PackageReference Include="Avalonia" />
+    <PackageReference Include="Avalonia.Skia" />
+    <PackageReference Include="SkiaSharp" />
+  </ItemGroup>
+</Project>

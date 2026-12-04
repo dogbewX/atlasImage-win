@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net9.0-windows10.0.19041.0</TargetFramework>
+    <RootNamespace>AtlasImage.SettingsUI</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\AtlasImage.Core\AtlasImage.Core.csproj" />
+    <ProjectReference Include="..\AtlasImage.Hotkeys\AtlasImage.Hotkeys.csproj" />
+    <ProjectReference Include="..\AtlasKitWin\AtlasKitWin.csproj" />
+    <PackageReference Include="Avalonia" />
+  </ItemGroup>
+</Project>

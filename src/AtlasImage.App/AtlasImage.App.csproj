@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows10.0.19041.0</TargetFramework>
+    <RootNamespace>AtlasImage.App</RootNamespace>
+    <AssemblyName>AtlasImage</AssemblyName>
+    <ApplicationIcon>Assets\AtlasImage.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\AtlasKitWin\AtlasKitWin.csproj" />
+    <ProjectReference Include="..\AtlasImage.Core\AtlasImage.Core.csproj" />
+    <ProjectReference Include="..\AtlasImage.Annotations\AtlasImage.Annotations.csproj" />
+    <ProjectReference Include="..\AtlasImage.CaptureWin\AtlasImage.CaptureWin.csproj" />
+    <ProjectReference Include="..\AtlasImage.Hotkeys\AtlasImage.Hotkeys.csproj" />
+    <ProjectReference Include="..\AtlasImage.Destinations\AtlasImage.Destinations.csproj" />
+    <ProjectReference Include="..\AtlasImage.SettingsUI\AtlasImage.SettingsUI.csproj" />
+    <ProjectReference Include="..\AtlasImage.EditorUI\AtlasImage.EditorUI.csproj" />
+    <PackageReference Include="Avalonia" />
+    <PackageReference Include="Avalonia.Desktop" />
+    <PackageReference Include="Avalonia.Themes.Fluent" />
+    <PackageReference Include="Avalonia.Skia" />
+    <PackageReference Include="SkiaSharp" />
+  </ItemGroup>
+  <ItemGroup>
+    <AvaloniaResource Include="Assets\**" />
+  </ItemGroup>
+</Project>

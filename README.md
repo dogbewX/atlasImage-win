@@ -1,21 +1,52 @@
 # AtlasImage for Windows
 
-A fast, lightweight, full-featured Windows screenshot capture and image annotation/paint tool — the Windows counterpart to [`dogbewX/AtlasImage`](https://github.com/dogbewX/AtlasImage), styled with the [`dogbewX/AtlasKit`](https://github.com/dogbewX/AtlasKit) design system.
+A fast, lightweight, full-featured Windows screenshot capture and image annotation/paint tool — the native Windows port of [`dogbewX/AtlasImage`](https://github.com/dogbewX/AtlasImage), styled with the [`dogbewX/AtlasKit`](https://github.com/dogbewX/AtlasKit) design system (`design/tokens.json`).
 
-## Status
+Built on **.NET 9 + Avalonia UI + SkiaSharp + Native Win32** (Option A). See [`docs/BUILD_OPTIONS.md`](docs/BUILD_OPTIONS.md) and [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
-**Planning & Architecture Complete** — awaiting final selection of the build stack before starting Phase 0 implementation.
+## Features (100% Parity with Mac AtlasImage)
 
-- **[Build Options & Technology Stack Analysis](docs/BUILD_OPTIONS.md)** — side-by-side evaluation of native Windows build stacks (`.NET 9 NativeAOT + Avalonia + SkiaSharp`, `.NET 9 + WPF + SkiaSharp`, `C++20 + Win32 + Direct2D/WIC`, `Tauri 2 + Rust + Native Overlay + WebView2`, and `WinUI 3 + Win2D`).
-- **[Implementation Plan](IMPLEMENTATION_PLAN.md)** — full feature-parity roadmap across all 22 Mac AtlasImage specs, `AtlasKitWin` design token mapping, macOS → Windows API translation matrix, cross-platform `.screenshot.json` v2 sidecar compatibility, and phased delivery milestones.
+- **System Tray & Global Hotkeys:** Lives quietly in the Windows system tray with user-defined global hotkeys (conflict & Windows-reserved shortcut warnings). Initial defaults: `Ctrl+Shift+A` (Area), `Ctrl+Shift+W` (Window), `Ctrl+Shift+F` (Full Screen), `Ctrl+Shift+R` (Last Region).
+- **Mixed-DPI Multi-Monitor Capture & Overlay:** Instant frozen-screen overlay with rubber-band area selection (`Space+drag` move, `Shift+drag` square, 8 resize handles for pre-selected Last Region, `Return` confirm, `Esc` cancel), toggleable **8× Magnifier Loupe** (`M`), window picking with DWM bounds & `Tab` cycling, **Capture All Displays** (stitched with transparent gaps), and **Capture After Delay** (non-focus-stealing countdown HUD + tray countdown badge `3`/`2`/`1`).
+- **Keyboard-Driven Destination Picker & 7 Formats:** Edit (`E`), Copy to Clipboard (`C` — PNG + DIBV5), Save (`S`), Send as Mail (`M` — MAPI), Share…, Print… (`P`), draggable PNG thumbnail, auto-copy & auto-save, filename patterns with live preview, and PNG (with DPI) / JPEG / HEIC (with PNG fallback) / TIFF / GIF / BMP / single-page PDF export.
+- **Full Annotation & MS Paint–Style Editor:** Multi-window Skia-powered editor with:
+  - **9 Annotation Tools:** Select (`V`), Rectangle (`R`), Ellipse (`E`), Line (`L`), Arrow (`A`), Text (`T` inline editor), Bullets (`N` — numbers, A–Z, a–z, Roman, custom symbols), Highlighter (`H` multiply blend), Blur (`B`), Pixelate (`P`), Crop (`C`).
+  - **10 Paint Tools:** Pencil (`D`), Brush (`K` — Brush, Marker, Calligraphy 45° nib, seeded Airbrush), Eraser (`X` — Colour 2 or `Alt` transparent), Flood Fill (`G` — tolerance + 1px antialiased fringe + `Alt` global fill), Eyedropper (`I`), Rect & Free-form Pixel Select (`M`, `F`) with animated marching ants & Lift, Shapes Gallery (`S`), Polygon (`Y`), Bezier Curve (`U`).
+  - **Layers Panel:** Show/hide, lock/unlock, rename, reorder, active layer opacity (transparency-group compositing), New Layer (`Ctrl+Shift+N`), Merge Down (`Ctrl+E`), Flatten Layer, Flatten All.
+  - **Transforms & View Aids:** Rotate 90° CW/CCW/180°, Flip H/V (keeps text & bullets upright), Skew (live preview), Invert Colors, Resize, Expand Canvas, New Image dialog (`Ctrl+N`), Pixel Rulers (`Ctrl+Alt+R`), Adaptive Gridlines (`Ctrl+'`), Status Bar (`Ctrl+Alt+/`), Drag-and-Drop import, and Mac↔Windows-compatible `.screenshot.json` schema v2 sidecars.
+- **Settings & AtlasKit:** 5-tab Settings window (General, Hotkeys, Capture, Destinations, Editor) with immediate persistence, Export/Import settings JSON, automatic Windows Dark/Light theming from `design/tokens.json`, Atlas Suite EULA v1 on first launch, and AtlasSuite update notices.
 
-## Key Planned Features (100% Parity with Mac AtlasImage)
+## Building & Testing from Source
 
-- **System Tray & Global Hotkeys:** User-defined hotkeys for Area, Window, Full Screen, All Displays, Last Region (plus Adjust Last Region), Capture After Delay (countdown HUD + tray badge), and Open Clipboard Image in Editor.
-- **Mixed-DPI Multi-Monitor Capture & Overlay:** `Windows.Graphics.Capture` with automatic DXGI/GDI fallback, rubber-band selection (`Space` move, `Shift` square), 8× magnifier loupe (`M`), and window picking with `Tab` cycling.
-- **Keyboard-Driven Destination Picker & 7 Formats:** Edit, Copy to Clipboard, Save, Mail, Windows Share, Print, draggable PNG thumbnail, auto-copy/auto-save, filename patterns, and PNG / JPEG / HEIC (with PNG fallback) / TIFF (LZW) / GIF / BMP / PDF export.
-- **Full Annotation & Paint Editor:** Multi-window editor with 9 annotation tools (Rectangle, Ellipse, Line, Arrow, Text, Numbered/Letter/Roman/Symbol Bullets, Highlighter, Blur, Pixelate, Crop), 10 MS Paint–style tools (Pencil, Brush/Marker/Calligraphy/Airbrush, Eraser, Flood Fill, Eyedropper, Rect & Free-form Pixel Select + Lift, Shapes Gallery, Polygon, Bezier Curve), Layers panel, Transforms (Rotate, Flip, Skew, Invert, Resize, Expand Canvas), Rulers, Adaptive Gridlines, Status Bar, Undo/Redo, and Mac↔Windows-compatible `.screenshot.json` sidecars.
-- **AtlasKit Design System:** Dark & Light themes driven directly from [`design/tokens.json`](design/tokens.json), plus the Atlas Suite EULA v1 ([`LICENSE.md`](LICENSE.md)) and in-app AtlasSuite update notices.
+Requires the **.NET 9 SDK** on Windows 10/11:
+
+```powershell
+# Full Release build + all automated unit & integration tests
+.\scripts\check.ps1
+
+# Run locally
+dotnet run --project src\AtlasImage.App\AtlasImage.App.csproj
+
+# Launch with EULA pre-accepted (for UI automation)
+dotnet run --project src\AtlasImage.App\AtlasImage.App.csproj -- -atlas.eula.acceptedVersion 1
+
+# Package self-contained single-file portable zip (add -NativeAot if MSVC build tools are installed)
+.\scripts\release.ps1 -Version 1.0.0 -Runtime win-x64
+```
+
+## Solution Layout
+
+| Project | Purpose |
+| --- | --- |
+| `src/AtlasKitWin` | `AtlasKit` design tokens (`design/tokens.json`), Dark/Light theming, DWM titlebars, EULA v1, About, UpdateChecker, shared controls |
+| `src/AtlasImage.Core` | Shared contracts, atomic JSON `AppSettings`, `BulletOptions`, `FilenamePattern`, `FlowPolicy`, `ExportBuilder`, `SettingsTransfer` |
+| `src/AtlasImage.Annotations` | Pure Document/Layer/Annotation model, transforms, filters, flood fill, pixel lift, unified Skia `Renderer`, Mac↔Windows `DocumentCodec` |
+| `src/AtlasImage.CaptureWin` | Multi-DPI `DisplayGeometry`, `WindowsCapturer`, `SelectionOverlayWindow` + 8× loupe, `CountdownHudWindow` |
+| `src/AtlasImage.Hotkeys` | Win32 `RegisterHotKey` service, conflict & Windows-reserved detection, `HotkeyRecorderControl` |
+| `src/AtlasImage.Destinations` | 7-format `ImageEncoder`, Win32 Clipboard/File/Mail/Share/Print destinations, `DestinationPickerWindow` |
+| `src/AtlasImage.SettingsUI` | 5-tab `SettingsWindow`, `LoginItemManager` |
+| `src/AtlasImage.EditorUI` | Multi-window `EditorWindow`, 20-tool `EditorCanvasControl`, `InspectorPanel` + Layers, Dialogs, `SidecarStore` |
+| `src/AtlasImage.App` | Composition root, single-instance host, Tray icon + countdown badge, `CaptureCoordinator`, `WelcomeWindow`, Toast notifications |
 
 ## License
 
