@@ -1,4 +1,4 @@
-﻿# Syncs a built Windows release of AtlasImage into dogbewX/AtlasSuite under release/win/
+# Syncs a built Windows release of AtlasImage into dogbewX/AtlasSuite under release/win/
 # Replaces only AtlasImage for Windows' entry in versions.json, README.md, and release/win/ files.
 # Never touches releases/mac/ or downloads/.
 param(

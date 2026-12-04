@@ -262,7 +262,12 @@ public sealed class EditorWindow : Window
         file.Items.Add(MItem("Share…", "", async () => await RunDestinationAsync(DestinationId.Share)));
         file.Items.Add(MItem("Print…", "Ctrl+P", async () => await RunDestinationAsync(DestinationId.Print)));
         file.Items.Add(new Separator());
-        file.Items.Add(MItem("Close", "Ctrl+W", () => Close()));
+        file.Items.Add(MItem("Close Window", "Ctrl+W", () => Close()));
+        file.Items.Add(MItem("Quit AtlasImage", "Ctrl+Q", () =>
+        {
+            if (Application.Current?.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime d)
+                d.Shutdown(0);
+        }));
 
         // Edit
         var edit = new MenuItem { Header = "_Edit" };
@@ -592,6 +597,11 @@ public sealed class EditorWindow : Window
                 case Key.P: _ = RunDestinationAsync(DestinationId.Print); e.Handled = true; return;
                 case Key.M when shift: _ = RunDestinationAsync(DestinationId.Mail); e.Handled = true; return;
                 case Key.W: Close(); e.Handled = true; return;
+                case Key.Q:
+                    if (Application.Current?.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime d)
+                        d.Shutdown(0);
+                    e.Handled = true;
+                    return;
             }
         }
 

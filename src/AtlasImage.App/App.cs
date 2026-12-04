@@ -28,8 +28,9 @@ public sealed class App : Application
     private EditorLauncherImpl? _editorLauncher;
     private Win32HotkeyService? _winHotkeys;
     private CaptureCoordinator? _coordinator;
-    private TrayIcon? _trayIcon;
-    private WindowIcon? _defaultTrayIcon;
+    private NativeTrayHost? _trayHost;
+    private TrayPopupWindow? _activeTrayPopup;
+    private SKBitmap? _defaultTraySkBitmap;
     private Bitmap? _appIconBitmap;
     private SettingsWindow? _settingsWindow;
     private UpdateChecker? _updateChecker;
@@ -136,7 +137,6 @@ public sealed class App : Application
             onAlert: msg => Dispatcher.UIThread.Post(() => ShowAlert("AtlasImage", msg)));
 
         _winHotkeys.ActionTriggered += act => _coordinator.Trigger(act);
-        settings.SettingChanged += _ => Dispatcher.UIThread.Post(RebuildTrayMenu);
 
         SetupTrayIcon(desktop);
         SetupUpdateChecker(settings);
@@ -145,7 +145,8 @@ public sealed class App : Application
         {
             _dailyUpdateTimer?.Stop();
             _winHotkeys?.Dispose();
-            _trayIcon?.Dispose();
+            _trayHost?.Dispose();
+            _defaultTraySkBitmap?.Dispose();
         };
 
         // Open any image file passed on command line ("Open With › AtlasImage")
@@ -166,91 +167,67 @@ public sealed class App : Application
 
     private void SetupTrayIcon(IClassicDesktopStyleApplicationLifetime desktop)
     {
-        _trayIcon = new TrayIcon
-        {
-            Icon = _defaultTrayIcon,
-            ToolTipText = "AtlasImage — Screenshot & Annotation Tool"
-        };
-        _trayIcon.Clicked += (_, _) => _coordinator?.Trigger(ShortcutAction.CaptureArea);
-        RebuildTrayMenu();
-        var icons = new TrayIcons { _trayIcon };
-        TrayIcon.SetIcons(this, icons);
+        var iconBmp = _defaultTraySkBitmap ?? new SKBitmap(32, 32);
+        _trayHost = new NativeTrayHost(iconBmp, "AtlasImage — Click or right-click for menu");
+        _trayHost.MenuRequested += (x, y) => Dispatcher.UIThread.Post(() => ShowTrayPopup(desktop, x, y));
     }
 
-    private void RebuildTrayMenu()
+    private void ShowTrayPopup(IClassicDesktopStyleApplicationLifetime desktop, int x, int y)
     {
-        if (_trayIcon is null || _services is null) return;
-        var menu = new NativeMenu();
-
-        NativeMenuItem Item(string title, ShortcutAction? act, Action onClick, bool enabled = true)
+        if (_services is null) return;
+        if (_activeTrayPopup is not null)
         {
-            var shortcut = act is { } a ? _services.Hotkeys.GetDisplayString(a) : null;
-            var header = string.IsNullOrEmpty(shortcut) ? title : $"{title}  ({shortcut})";
-            var mi = new NativeMenuItem(header) { IsEnabled = enabled };
-            mi.Click += (_, _) => onClick();
-            return mi;
+            _activeTrayPopup.Close();
+            _activeTrayPopup = null;
+            return;
         }
 
-        menu.Add(Item("Capture Area", ShortcutAction.CaptureArea, () => _coordinator!.Trigger(ShortcutAction.CaptureArea)));
-        menu.Add(Item("Capture Window", ShortcutAction.CaptureWindow, () => _coordinator!.Trigger(ShortcutAction.CaptureWindow)));
-        menu.Add(Item("Capture Full Screen", ShortcutAction.CaptureFullscreen, () => _coordinator!.Trigger(ShortcutAction.CaptureFullscreen)));
-        menu.Add(Item("Capture All Displays", ShortcutAction.CaptureAllDisplays, () => _coordinator!.Trigger(ShortcutAction.CaptureAllDisplays)));
+        TrayMenuEntry Entry(string title, ShortcutAction? act, Action onClick, bool enabled = true, bool danger = false, bool accent = false) =>
+            new(title, act is { } a ? _services.Hotkeys.GetDisplayString(a) : null, onClick, enabled, false, danger, accent);
+        TrayMenuEntry Sep() => new("", null, null, true, IsSeparator: true);
 
         bool hasLast = _services.Settings.LastRegionRect is not null;
-        menu.Add(Item("Capture Last Region Again", ShortcutAction.CaptureLastRegion, () => _coordinator!.Trigger(ShortcutAction.CaptureLastRegion), hasLast));
-        menu.Add(Item("Adjust Last Region…", null, () => _coordinator!.Trigger(ShortcutAction.CaptureLastRegion, adjustLastRegionRequested: true), hasLast));
-        menu.Add(Item("Capture After Delay", ShortcutAction.CaptureWithDelay, () => _coordinator!.Trigger(ShortcutAction.CaptureWithDelay)));
-
-        menu.Add(new NativeMenuItemSeparator());
-        menu.Add(Item("New Image…", null, () => _services.Editor.OpenNewBlank()));
-        menu.Add(Item("Open Image…", null, async () => await OpenImageFromTrayAsync()));
-        var recentSub = new NativeMenu();
-        if (_services.Settings.RecentFiles.Count == 0)
+        var items = new List<TrayMenuEntry>
         {
-            recentSub.Add(new NativeMenuItem("(Empty)") { IsEnabled = false });
-        }
-        else
-        {
-            foreach (var rf in _services.Settings.RecentFiles)
-            {
-                var p = rf;
-                var rmi = new NativeMenuItem(Path.GetFileName(p));
-                rmi.Click += (_, _) => { if (File.Exists(p)) _services.Editor.OpenFile(p); };
-                recentSub.Add(rmi);
-            }
-            recentSub.Add(new NativeMenuItemSeparator());
-            var clearRecent = new NativeMenuItem("Clear Menu");
-            clearRecent.Click += (_, _) => _services.Settings.ClearRecentFiles();
-            recentSub.Add(clearRecent);
-        }
-        menu.Add(new NativeMenuItem("Open Recent") { Menu = recentSub });
-        menu.Add(Item("Open Clipboard Image in Editor", ShortcutAction.OpenEditorFromClipboard, () => _services.Editor.OpenFromClipboard()));
+            Entry("Capture Area", ShortcutAction.CaptureArea, () => _coordinator!.Trigger(ShortcutAction.CaptureArea)),
+            Entry("Capture Window", ShortcutAction.CaptureWindow, () => _coordinator!.Trigger(ShortcutAction.CaptureWindow)),
+            Entry("Capture Full Screen", ShortcutAction.CaptureFullscreen, () => _coordinator!.Trigger(ShortcutAction.CaptureFullscreen)),
+            Entry("Capture All Displays", ShortcutAction.CaptureAllDisplays, () => _coordinator!.Trigger(ShortcutAction.CaptureAllDisplays)),
+            Entry("Capture Last Region Again", ShortcutAction.CaptureLastRegion, () => _coordinator!.Trigger(ShortcutAction.CaptureLastRegion), hasLast),
+            Entry("Adjust Last Region…", null, () => _coordinator!.Trigger(ShortcutAction.CaptureLastRegion, adjustLastRegionRequested: true), hasLast),
+            Entry("Capture After Delay", ShortcutAction.CaptureWithDelay, () => _coordinator!.Trigger(ShortcutAction.CaptureWithDelay)),
+            Sep(),
+            Entry("New Image…", null, () => _services.Editor.OpenNewBlank()),
+            Entry("Open Image…", null, async () => await OpenImageFromTrayAsync()),
+            Entry("Open Clipboard Image", ShortcutAction.OpenEditorFromClipboard, () => _services.Editor.OpenFromClipboard()),
+            Sep()
+        };
 
-        menu.Add(new NativeMenuItemSeparator());
         if (_availableUpdate is { } upd)
-            menu.Add(Item($"Update Available: {upd.Version}…", null, () => ShowUpdateDialog(upd)));
-        menu.Add(Item("Check for Updates…", null, async () => await RunUpdateCheckAsync(UpdateCheckTrigger.Manual)));
-        menu.Add(Item("Settings…", null, ShowSettings));
-        menu.Add(Item("About AtlasImage", null, ShowAbout));
-        menu.Add(new NativeMenuItemSeparator());
-        menu.Add(Item("Quit AtlasImage", null, () =>
-        {
-            if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime d) d.Shutdown(0);
-        }));
+            items.Add(Entry($"Update Available: {upd.Version}…", null, () => ShowUpdateDialog(upd), accent: true));
 
-        _trayIcon.Menu = menu;
+        items.Add(Entry("Settings…", null, ShowSettings));
+        items.Add(Entry("Check for Updates…", null, async () => await RunUpdateCheckAsync(UpdateCheckTrigger.Manual)));
+        items.Add(Entry("About AtlasImage", null, ShowAbout));
+        items.Add(Sep());
+        items.Add(Entry("Quit AtlasImage", null, () => desktop.Shutdown(0), danger: true));
+
+        var popup = new TrayPopupWindow(x, y, items);
+        _activeTrayPopup = popup;
+        popup.Closed += (_, _) => { if (ReferenceEquals(_activeTrayPopup, popup)) _activeTrayPopup = null; };
+        popup.Show();
+        popup.Activate();
     }
 
     private void UpdateTrayCountdownIcon(int? secondsRemaining)
     {
-        if (_trayIcon is null) return;
+        if (_trayHost is null) return;
         if (secondsRemaining is null)
         {
-            _trayIcon.Icon = _defaultTrayIcon;
+            if (_defaultTraySkBitmap is not null) _trayHost.SetIcon(_defaultTraySkBitmap);
             return;
         }
 
-        // Render crisp 32x32 circular countdown badge icon
         using var bmp = new SKBitmap(32, 32, SKColorType.Bgra8888, SKAlphaType.Premul);
         using (var c = new SKCanvas(bmp))
         {
@@ -269,10 +246,7 @@ public sealed class App : Application
             var fm = tp.FontMetrics;
             c.DrawText(secondsRemaining.Value.ToString(), 16, 16 - (fm.Ascent + fm.Descent) / 2f, tp);
         }
-        using var img = SKImage.FromBitmap(bmp);
-        using var data = img.Encode(SKEncodedImageFormat.Png, 100);
-        using var ms = new MemoryStream(data.ToArray());
-        _trayIcon.Icon = new WindowIcon(ms);
+        _trayHost.SetIcon(bmp);
     }
 
     private async Task OpenImageFromTrayAsync()
@@ -356,7 +330,6 @@ public sealed class App : Application
             if (outcome.Status == UpdateCheckStatus.UpdateAvailable && outcome.Info is not null)
             {
                 _availableUpdate = outcome.Info;
-                RebuildTrayMenu();
             }
 
             switch (pres.Kind)
@@ -443,7 +416,7 @@ public sealed class App : Application
         try
         {
             using var s32 = AssetLoader.Open(new Uri("avares://AtlasImage/Assets/app-icon-32.png"));
-            _defaultTrayIcon = new WindowIcon(s32);
+            _defaultTraySkBitmap = SKBitmap.Decode(s32);
             using var s128 = AssetLoader.Open(new Uri("avares://AtlasImage/Assets/app-icon-128.png"));
             _appIconBitmap = new Bitmap(s128);
         }
