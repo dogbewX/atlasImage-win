@@ -162,7 +162,33 @@ public interface IHotkeyService
     void ResetToDefault(ShortcutAction action);
     void ResetAllToDefaults();
     bool IsAltCurrentlyHeld();
+
+    /// <summary>Raised after a registration pass changed at least one action's state.</summary>
+    event Action? RegistrationStateChanged { add { } remove { } }
+
+    HotkeyRegistrationState GetRegistrationState(ShortcutAction action) =>
+        GetCombo(action) is { IsEmpty: false }
+            ? new HotkeyRegistrationState(HotkeyRegistrationStatus.Registered)
+            : new HotkeyRegistrationState(HotkeyRegistrationStatus.Unassigned);
+
+    bool HasRegistrationFailures => false;
+
+    /// <summary>Temporarily unregisters all global action hotkeys (e.g. while recording a new shortcut).</summary>
+    void Suspend(string reason) { }
+
+    /// <summary>Re-registers global action hotkeys after <see cref="Suspend"/>.</summary>
+    void Resume(string reason) { }
 }
+
+public enum HotkeyRegistrationStatus
+{
+    Unassigned,
+    Registered,
+    Suspended,
+    Failed
+}
+
+public readonly record struct HotkeyRegistrationState(HotkeyRegistrationStatus Status, int Win32Error = 0);
 
 public enum ImageFormat
 {

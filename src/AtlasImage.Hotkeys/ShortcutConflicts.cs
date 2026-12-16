@@ -4,6 +4,21 @@ namespace AtlasImage.Hotkeys;
 
 public static class ShortcutConflicts
 {
+    public const string RegistrationFailureRowMessage = "In use by another app or could not be registered";
+    public const string RegistrationFailureMenuLabel = "Some hotkeys could not be registered. Open Settings\u2026";
+
+    /// <summary>Existing conflict warnings, plus a registration-failure message when the assigned combo failed to register.</summary>
+    public static IReadOnlyList<string> GetWarnings(
+        ShortcutAction action,
+        HotkeyCombo? combo,
+        Func<ShortcutAction, HotkeyCombo?> lookup,
+        HotkeyRegistrationState state)
+    {
+        var warnings = GetWarnings(action, combo, lookup);
+        if (state.Status != HotkeyRegistrationStatus.Failed || combo is not { IsEmpty: false }) return warnings;
+        return [.. warnings, RegistrationFailureRowMessage];
+    }
+
     public static IReadOnlyList<string> GetWarnings(
         ShortcutAction action,
         HotkeyCombo? combo,
