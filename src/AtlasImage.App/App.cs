@@ -182,47 +182,38 @@ public sealed class App : Application
             return;
         }
 
-        TrayMenuEntry Entry(string title, ShortcutAction? act, Action onClick, bool enabled = true, bool danger = false, bool accent = false) =>
-            new(title, act is { } a ? _services.Hotkeys.GetDisplayString(a) : null, onClick, enabled, false, danger, accent);
-        TrayMenuEntry Sep() => new("", null, null, true, IsSeparator: true);
-
-        bool hasLast = _services.Settings.LastRegionRect is not null;
-        var items = new List<TrayMenuEntry>
-        {
-            Entry("Capture Area", ShortcutAction.CaptureArea, () => _coordinator!.Trigger(ShortcutAction.CaptureArea)),
-            Entry("Capture Window", ShortcutAction.CaptureWindow, () => _coordinator!.Trigger(ShortcutAction.CaptureWindow)),
-            Entry("Capture Full Screen", ShortcutAction.CaptureFullscreen, () => _coordinator!.Trigger(ShortcutAction.CaptureFullscreen)),
-            Entry("Capture All Displays", ShortcutAction.CaptureAllDisplays, () => _coordinator!.Trigger(ShortcutAction.CaptureAllDisplays)),
-            Entry("Capture Last Region Again", ShortcutAction.CaptureLastRegion, () => _coordinator!.Trigger(ShortcutAction.CaptureLastRegion), hasLast),
-            Entry("Adjust Last Region…", null, () => _coordinator!.Trigger(ShortcutAction.CaptureLastRegion, adjustLastRegionRequested: true), hasLast),
-            Entry("Capture After Delay", ShortcutAction.CaptureWithDelay, () => _coordinator!.Trigger(ShortcutAction.CaptureWithDelay)),
-            Sep(),
-            Entry("New Image…", null, () => _services.Editor.OpenNewBlank()),
-            Entry("Open Image…", null, async () => await OpenImageFromTrayAsync()),
-            Entry("Open Clipboard Image", ShortcutAction.OpenEditorFromClipboard, () => _services.Editor.OpenFromClipboard()),
-            Sep()
-        };
-
-        if (_services.Hotkeys.HasRegistrationFailures)
-        {
-            items.Insert(0, Entry(ShortcutConflicts.RegistrationFailureMenuLabel, null, ShowSettings, danger: true));
-            items.Insert(1, Sep());
-        }
-
-        if (_availableUpdate is { } upd)
-            items.Add(Entry($"Update Available: {upd.Version}…", null, () => ShowUpdateDialog(upd), accent: true));
-
-        items.Add(Entry("Settings…", null, ShowSettings));
-        items.Add(Entry("Check for Updates…", null, async () => await RunUpdateCheckAsync(UpdateCheckTrigger.Manual)));
-        items.Add(Entry("About AtlasImage", null, ShowAbout));
-        items.Add(Sep());
-        items.Add(Entry("Quit AtlasImage", null, () => desktop.Shutdown(0), danger: true));
+        var items = TrayMenuBuilder.Build(
+            _services.Settings,
+            new TrayMenuCommands(this, desktop),
+            _services.Hotkeys.GetDisplayString,
+            hasHotkeyFailures: _services.Hotkeys.HasRegistrationFailures,
+            _availableUpdate?.Version,
+            Win32Clipboard.HasImage());
 
         var popup = new TrayPopupWindow(x, y, items);
         _activeTrayPopup = popup;
         popup.Closed += (_, _) => { if (ReferenceEquals(_activeTrayPopup, popup)) _activeTrayPopup = null; };
         popup.Show();
         popup.Activate();
+    }
+
+    /// <summary>Forwards tray menu commands from <see cref="TrayMenuBuilder"/> to the app's existing handlers.</summary>
+    private sealed class TrayMenuCommands(App app, IClassicDesktopStyleApplicationLifetime desktop) : ITrayMenuCommands
+    {
+        public void Trigger(ShortcutAction action, bool adjustLastRegionRequested = false) =>
+            app._coordinator?.Trigger(action, adjustLastRegionRequested);
+        public void OpenNewImage() => app._services?.Editor.OpenNewBlank();
+        public void OpenImage() => _ = app.OpenImageFromTrayAsync();
+        public void OpenClipboardImage() => app._services?.Editor.OpenFromClipboard();
+        public void OpenRecentFile(string path) => app._services?.Editor.OpenFile(path);
+        public void ShowSettings() => app.ShowSettings();
+        public void ShowUpdate()
+        {
+            if (app._availableUpdate is { } upd) app.ShowUpdateDialog(upd);
+        }
+        public void CheckForUpdates() => _ = app.RunUpdateCheckAsync(UpdateCheckTrigger.Manual);
+        public void ShowAbout() => app.ShowAbout();
+        public void Quit() => desktop.Shutdown(0);
     }
 
     private void UpdateTrayCountdownIcon(int? secondsRemaining)
