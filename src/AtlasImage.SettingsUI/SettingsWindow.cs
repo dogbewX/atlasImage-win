@@ -23,6 +23,7 @@ public sealed class SettingsWindow : Window
     private readonly IHotkeyService _hotkeys;
     private readonly Action? _onOpenAbout;
     private bool _isDark;
+    private Action? _refreshHotkeyWarnings;
 
     public SettingsWindow(AppSettings settings, IHotkeyService hotkeys, Action? onOpenAbout = null)
     {
@@ -46,6 +47,13 @@ public sealed class SettingsWindow : Window
         Action<bool> onThemeChanged = dark => Dispatcher.UIThread.Post(() => Restyle(dark));
         AtlasTheme.ThemeChanged += onThemeChanged;
         Closed += (_, _) => AtlasTheme.ThemeChanged -= onThemeChanged;
+
+        _hotkeys.RegistrationStateChanged += OnRegistrationStateChanged;
+        Closed += (_, _) =>
+        {
+            _hotkeys.RegistrationStateChanged -= OnRegistrationStateChanged;
+            _hotkeys.Resume("settingsClosed");
+        };
     }
 
     private TabControl BuildTabs()
@@ -70,6 +78,9 @@ public sealed class SettingsWindow : Window
         Content = tabs;
         tabs.SelectedIndex = Math.Max(0, selected);
     }
+
+    private void OnRegistrationStateChanged() =>
+        Dispatcher.UIThread.Post(() => _refreshHotkeyWarnings?.Invoke());
 
     private Control BuildGeneralTab()
     {
@@ -203,7 +214,8 @@ public sealed class SettingsWindow : Window
         {
             foreach (var (action, (_, warnLabel)) in rows)
             {
-                var warnings = ShortcutConflicts.GetWarnings(action, _hotkeys.GetCombo(action), _hotkeys.GetCombo);
+                var warnings = ShortcutConflicts.GetWarnings(
+                    action, _hotkeys.GetCombo(action), _hotkeys.GetCombo, _hotkeys.GetRegistrationState(action));
                 warnLabel.Text = string.Join(" · ", warnings);
                 warnLabel.IsVisible = warnings.Count > 0;
             }
@@ -225,6 +237,11 @@ public sealed class SettingsWindow : Window
             var recorder = new HotkeyRecorderControl(_hotkeys.GetCombo(act));
             Grid.SetColumn(recorder, 1);
             recorder.Margin = new Thickness(0, 0, AtlasSpacing.S6, 0);
+            recorder.RecordingStateChanged += recording =>
+            {
+                if (recording) _hotkeys.Suspend("recorderStarted");
+                else _hotkeys.Resume("recorderEnded");
+            };
             recorder.ComboChanged += combo =>
             {
                 _hotkeys.SetCombo(act, combo);
@@ -266,6 +283,7 @@ public sealed class SettingsWindow : Window
         }
 
         RefreshWarnings();
+        _refreshHotkeyWarnings = RefreshWarnings;
 
         panel.Children.Add(Divider());
         var resetAllBtn = new Button { Content = "Reset all to defaults", HorizontalAlignment = HorizontalAlignment.Left };
