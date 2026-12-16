@@ -8,5 +8,6 @@
     <ProjectReference Include="..\AtlasImage.Core\AtlasImage.Core.csproj" />
     <ProjectReference Include="..\AtlasKitWin\AtlasKitWin.csproj" />
     <PackageReference Include="Avalonia" />
+    <PackageReference Include="Microsoft.Win32.SystemEvents" />
   </ItemGroup>
 </Project>
