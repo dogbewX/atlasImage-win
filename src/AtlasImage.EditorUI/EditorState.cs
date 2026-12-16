@@ -43,6 +43,7 @@ public sealed class EditorState
     public ImageFormat? SourceFormat { get; set; }
     public string? Subtitle { get; set; }
     public string? LayerBlockedHint { get; private set; }
+    public bool HasSidecarPair { get; private set; }
 
     public IReadOnlySet<Guid> SelectedIds => _selectedIds;
     public IReadOnlyList<Rgba> RecentColors => _recentColors;
@@ -51,8 +52,12 @@ public sealed class EditorState
 
     public event Action? StateChanged;
 
-    public EditorState(Document document, AppSettings settings, string? sourcePath = null, string? subtitle = null)
+    /// <summary>Raised with the new tool when the tool is about to change, before ActiveTool is reassigned.</summary>
+    public event Action<EditorTool>? ToolChanging;
+
+    public EditorState(Document document, AppSettings settings, string? sourcePath = null, string? subtitle = null, bool hasSidecarPair = false)
     {
+        HasSidecarPair = hasSidecarPair;
         _settings = settings;
         Document = DocumentOps.Normalized(document);
         SourcePath = sourcePath;
@@ -65,10 +70,17 @@ public sealed class EditorState
 
     public void NotifyChanged() => StateChanged?.Invoke();
 
+    /// <summary>Records that a sidecar now exists next to the saved image.</summary>
+    public void MarkSidecarWritten() => HasSidecarPair = true;
+
+    /// <summary>Writes the sidecar when the setting is on or when the opened image already had one (avoids a stale pair).</summary>
+    public bool ShouldWriteSidecarOnSave() => _settings.SaveSidecar || HasSidecarPair;
+
     public void SetTool(EditorTool tool)
     {
         if (ActiveTool != tool)
         {
+            ToolChanging?.Invoke(tool);
             if (ActiveTool != EditorTool.Eyedropper)
                 PreviousTool = ActiveTool;
             ActiveTool = tool;

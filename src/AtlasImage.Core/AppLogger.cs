@@ -17,6 +17,39 @@ public static class AppLogger
     public static void Error(string category, string message, Exception? ex = null) =>
         Write("ERROR", category, ex is null ? message : $"{message}: {ex.GetType().Name}: {ex.Message}");
 
+    /// <summary>Writes an ERROR line with the full exception (type, message, stack trace, inner exceptions).</summary>
+    public static void LogException(string category, string context, Exception ex) =>
+        Write("ERROR", category, $"{context}: {ex}");
+
+    /// <summary>Writes crash-{timestamp}.txt with the full exception text. Returns the path, or null on failure. Never throws.</summary>
+    public static string? WriteCrashReport(Exception ex, string? directory = null)
+    {
+        try
+        {
+            var dir = directory ?? LogDirectory;
+            Directory.CreateDirectory(dir);
+            var path = Path.Combine(dir, $"crash-{DateTimeOffset.Now:yyyyMMdd-HHmmss-fff}.txt");
+            File.WriteAllText(path, ex.ToString());
+            return path;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Common handler for unhandled UI / task / AppDomain exceptions. Always logs; writes a crash report
+    /// only in DebugMode. Returns true when the exception should be marked handled (DebugMode off).
+    /// </summary>
+    public static bool HandleUnhandledException(string source, Exception ex, bool debugMode, string? crashDirectory = null)
+    {
+        LogException("Exceptions", source, ex);
+        if (debugMode)
+            WriteCrashReport(ex, crashDirectory);
+        return !debugMode;
+    }
+
     private static void Write(string level, string category, string message)
     {
         try

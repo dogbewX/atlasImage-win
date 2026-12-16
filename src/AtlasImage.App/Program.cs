@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Threading;
 using AtlasImage.Core;
 
 namespace AtlasImage.App;
@@ -13,26 +14,36 @@ internal static class Program
         using var mutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out bool createdNew);
         if (!createdNew)
         {
-            // Another instance is already running in the system tray.
+            // Another instance is already running in the system tray: forward any files to it and exit.
+            var files = SingleInstanceIpc.CollectFileArguments(args);
+            if (!SingleInstanceIpc.TrySendFiles(SingleInstanceIpc.PipeNameForCurrentUser, files, TimeSpan.FromMilliseconds(1500)))
+                AppLogger.Warn("IPC", $"Could not hand off {files.Count} file(s) to the running instance.");
             return 0;
         }
 
-        if (AppSettings.Shared.DebugMode)
-        {
-            AppDomain.CurrentDomain.UnhandledException += (_, e) =>
-            {
-                try
-                {
-                    Directory.CreateDirectory(AppLogger.LogDirectory);
-                    var crashFile = Path.Combine(AppLogger.LogDirectory, $"crash-{DateTimeOffset.Now:yyyyMMdd-HHmmss}.txt");
-                    File.WriteAllText(crashFile, e.ExceptionObject?.ToString() ?? "Unknown fatal exception");
-                }
-                catch { }
-            };
-        }
+        InstallExceptionHandlers();
 
         AppLogger.Info("App", $"Starting {Product.Name} {Product.Version} on Windows.");
         return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+    }
+
+    private static void InstallExceptionHandlers()
+    {
+        // DebugMode is read when each event fires so toggling it in Settings takes effect immediately.
+        Dispatcher.UIThread.UnhandledException += (_, e) =>
+            e.Handled = AppLogger.HandleUnhandledException("Dispatcher", e.Exception, AppSettings.Shared.DebugMode);
+
+        TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            if (AppLogger.HandleUnhandledException("UnobservedTask", e.Exception, AppSettings.Shared.DebugMode))
+                e.SetObserved();
+        };
+
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            var ex = e.ExceptionObject as Exception ?? new Exception(e.ExceptionObject?.ToString() ?? "Unknown fatal exception");
+            AppLogger.HandleUnhandledException("AppDomain", ex, AppSettings.Shared.DebugMode);
+        };
     }
 
     public static AppBuilder BuildAvaloniaApp() =>

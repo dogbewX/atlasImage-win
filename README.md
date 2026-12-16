@@ -51,7 +51,7 @@ See [`docs/RELEASING.md`](docs/RELEASING.md) for signing, NativeAOT, and release
 | `src/AtlasImage.Destinations` | 7-format `ImageEncoder`, Win32 Clipboard/File/Mail/Share/Print destinations, `DestinationPickerWindow` |
 | `src/AtlasImage.SettingsUI` | 5-tab `SettingsWindow`, `LoginItemManager` |
 | `src/AtlasImage.EditorUI` | Multi-window `EditorWindow`, 20-tool `EditorCanvasControl`, `InspectorPanel` + Layers, Dialogs, `SidecarStore` |
-| `src/AtlasImage.App` | Composition root, single-instance host, Tray icon + countdown badge, `CaptureCoordinator`, `WelcomeWindow`, Toast notifications |
+| `src/AtlasImage.App` | Composition root, single-instance host with named-pipe file handoff, Tray icon + countdown badge, `CaptureCoordinator`, `WelcomeWindow`, Toast notifications |
 
 ## License
 

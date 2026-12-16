@@ -56,14 +56,15 @@ public sealed class EditorWindow : Window
         IEditorLauncher launcher,
         INotifier notifier,
         string? sourcePath = null,
-        string? subtitle = null)
+        string? subtitle = null,
+        bool hasSidecarPair = false)
     {
         _settings = settings;
         _destinations = destinations;
         _launcher = launcher;
         _notifier = notifier;
         _isDark = AtlasTheme.IsDark;
-        _state = new EditorState(document, settings, sourcePath, subtitle);
+        _state = new EditorState(document, settings, sourcePath, subtitle, hasSidecarPair);
 
         ShowInTaskbar = settings.ShowInTaskbar;
         MinWidth = 920;
@@ -197,6 +198,10 @@ public sealed class EditorWindow : Window
         };
         AtlasTheme.ThemeChanged += onTheme;
         _settings.SettingChanged += onSetting;
+        Closing += (_, e) =>
+        {
+            if (!e.Cancel) _canvas.DiscardActiveInlineEditOnClose();
+        };
         Closed += (_, _) =>
         {
             AtlasTheme.ThemeChanged -= onTheme;
@@ -736,8 +741,11 @@ public sealed class EditorWindow : Window
         await File.WriteAllBytesAsync(tmp, encoded.Data);
         File.Move(tmp, path, overwrite: true);
 
-        if (_settings.SaveSidecar)
+        if (_state.ShouldWriteSidecarOnSave())
+        {
             SidecarStore.SaveSidecar(path, _state.Document);
+            _state.MarkSidecarWritten();
+        }
 
         _state.MarkSaved(path, encoded.Format);
         _notifier.Notify("AtlasImage", $"Saved to {Path.GetFileName(path)}", path);
@@ -1083,7 +1091,7 @@ public sealed class EditorLauncherImpl : IEditorLauncher
                 _settings.AddRecentFile(filePath);
                 if (!string.IsNullOrEmpty(res.WarningNotification))
                     _notifier.Notify("AtlasImage", res.WarningNotification);
-                LaunchWindow(res.Document, filePath, res.Subtitle);
+                LaunchWindow(res.Document, filePath, res.Subtitle, res.LoadedFromSidecar);
             }
             catch (Exception ex)
             {
@@ -1137,9 +1145,9 @@ public sealed class EditorLauncherImpl : IEditorLauncher
         });
     }
 
-    private void LaunchWindow(Document doc, string? sourcePath, string? subtitle)
+    private void LaunchWindow(Document doc, string? sourcePath, string? subtitle, bool hasSidecarPair = false)
     {
-        var win = new EditorWindow(doc, _settings, _destinations, this, _notifier, sourcePath, subtitle);
+        var win = new EditorWindow(doc, _settings, _destinations, this, _notifier, sourcePath, subtitle, hasSidecarPair);
         if (_bannerVersion is not null && _bannerDownload is not null)
             win.ShowUpdateBanner(_bannerVersion, _bannerDownload);
         _openWindows.Add(win);

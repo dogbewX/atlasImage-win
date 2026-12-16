@@ -36,6 +36,7 @@ public sealed class App : Application
     private UpdateChecker? _updateChecker;
     private UpdateInfo? _availableUpdate;
     private DispatcherTimer? _dailyUpdateTimer;
+    private IDisposable? _ipcServer;
 
     private static readonly IReadOnlyList<AtlasAcknowledgement> Acknowledgements =
     [
@@ -117,6 +118,18 @@ public sealed class App : Application
         };
         editorLauncher.AttachDestinations(destinations);
 
+        // Files forwarded by a second "Open With" launch arrive over the per-user named pipe.
+        try
+        {
+            _ipcServer = SingleInstanceIpc.StartServer(
+                SingleInstanceIpc.PipeNameForCurrentUser,
+                paths => Dispatcher.UIThread.Post(() => HandleForwardedFiles(paths)));
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error("IPC", "Could not start the single-instance pipe server", ex);
+        }
+
         _winHotkeys = new Win32HotkeyService(settings);
         _services = new Services
         {
@@ -144,6 +157,7 @@ public sealed class App : Application
         desktop.Exit += (_, _) =>
         {
             _dailyUpdateTimer?.Stop();
+            _ipcServer?.Dispose();
             _winHotkeys?.Dispose();
             _trayHost?.Dispose();
             _defaultTraySkBitmap?.Dispose();
@@ -162,6 +176,23 @@ public sealed class App : Application
             var welcome = new WelcomeWindow(settings, _winHotkeys, _appIconBitmap);
             welcome.Show();
             welcome.Activate();
+        }
+    }
+
+    private void HandleForwardedFiles(IReadOnlyList<string> paths)
+    {
+        if (paths.Count == 0)
+        {
+            _services?.Notifier.Notify("AtlasImage", "AtlasImage is already running in the system tray.");
+            return;
+        }
+
+        foreach (var p in paths)
+        {
+            if (File.Exists(p) && ImageImporter.IsSupportedImageFile(p))
+                _editorLauncher?.OpenFile(p);
+            else
+                AppLogger.Warn("IPC", $"Skipped forwarded path that is missing or not a supported image: {Path.GetFileName(p)}");
         }
     }
 
