@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Documents;
 using Avalonia.Layout;
 using Avalonia.Media;
 using AtlasKitWin.Theme;
@@ -67,11 +68,19 @@ public static class AtlasEula
 }
 
 /// <summary>
-/// First-run License Agreement window (Agree / Quit). Styled with AtlasKit tokens.
+/// First-run License Agreement window (Agree / Quit). Styled with AtlasKit tokens and restyled live
+/// on theme changes; brought to the foreground with Agree focused by <see cref="ActivationGate"/>.
 /// </summary>
 public sealed class LicenseAgreementWindow : Window
 {
     public bool Accepted { get; private set; }
+
+    private readonly List<Control> _inkText = new();
+    private readonly List<Control> _mutedText = new();
+    private readonly List<Control> _accentText = new();
+    private readonly List<Border> _dividers = new();
+    private readonly Button? _agreeBtn;
+    private readonly Border _well;
 
     public LicenseAgreementWindow(string appName, string? privacySection = null, bool readOnly = false,
         IReadOnlyList<AtlasAcknowledgement>? acknowledgements = null)
@@ -84,33 +93,23 @@ public sealed class LicenseAgreementWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         CanResize = true;
 
-        var isDark = AtlasTheme.IsDark;
-        AtlasTheme.ApplyWindowChrome(this, isDark);
-
-        var ink = AtlasDesignTokens.Ink.ForTheme(isDark).ToBrush();
-        var muted = AtlasDesignTokens.InkMuted.ForTheme(isDark).ToBrush();
-        var surfaceMuted = AtlasDesignTokens.SurfaceMuted.ForTheme(isDark).ToBrush();
-        var border = AtlasDesignTokens.Border.ForTheme(isDark).ToBrush();
-        var accent = AtlasDesignTokens.Accent.ForTheme(isDark).ToBrush();
-        var onAccent = AtlasDesignTokens.OnAccent.ForTheme(isDark).ToBrush();
+        AtlasTheme.ApplyWindowChrome(this);
 
         var root = new DockPanel { Margin = new Thickness(AtlasSpacing.S24) };
 
         // Header
         var header = new StackPanel { Spacing = AtlasSpacing.S4, Margin = new Thickness(0, 0, 0, AtlasSpacing.S12) };
-        header.Children.Add(new TextBlock
+        header.Children.Add(Ink(new TextBlock
         {
             Text = $"{appName} License Agreement",
             FontSize = AtlasTypography.Title2Size,
-            FontWeight = FontWeight.Bold,
-            Foreground = ink
-        });
-        header.Children.Add(new TextBlock
+            FontWeight = FontWeight.Bold
+        }));
+        header.Children.Add(Muted(new TextBlock
         {
             Text = $"Atlas Suite End User License Agreement (Version {AtlasEula.Version}) · {AtlasEula.Copyright}",
-            FontSize = AtlasTypography.CalloutSize,
-            Foreground = muted
-        });
+            FontSize = AtlasTypography.CalloutSize
+        }));
         DockPanel.SetDock(header, Dock.Top);
         root.Children.Add(header);
 
@@ -123,6 +122,7 @@ public sealed class LicenseAgreementWindow : Window
             Margin = new Thickness(0, AtlasSpacing.S16, 0, 0)
         };
 
+        Button defaultButton;
         if (readOnly)
         {
             var closeBtn = new Button
@@ -134,6 +134,7 @@ public sealed class LicenseAgreementWindow : Window
             };
             closeBtn.Click += (_, _) => Close();
             footer.Children.Add(closeBtn);
+            defaultButton = closeBtn;
         }
         else
         {
@@ -153,8 +154,6 @@ public sealed class LicenseAgreementWindow : Window
             {
                 Content = "Agree",
                 MinWidth = 96,
-                Background = accent,
-                Foreground = onAccent,
                 FontWeight = FontWeight.SemiBold,
                 IsDefault = true
             };
@@ -166,6 +165,8 @@ public sealed class LicenseAgreementWindow : Window
 
             footer.Children.Add(quitBtn);
             footer.Children.Add(agreeBtn);
+            _agreeBtn = agreeBtn;
+            defaultButton = agreeBtn;
         }
 
         DockPanel.SetDock(footer, Dock.Bottom);
@@ -173,42 +174,41 @@ public sealed class LicenseAgreementWindow : Window
 
         // Scrollable license body
         var bodyStack = new StackPanel { Spacing = AtlasSpacing.S12, Margin = new Thickness(AtlasSpacing.S16) };
-        bodyStack.Children.Add(new TextBox
+        bodyStack.Children.Add(Ink(new TextBox
         {
             Text = AtlasEula.GetText(privacySection),
             IsReadOnly = true,
             TextWrapping = TextWrapping.Wrap,
             Background = Brushes.Transparent,
             BorderThickness = new Thickness(0),
-            Foreground = ink,
             FontSize = AtlasTypography.CalloutSize
-        });
+        }));
 
         if (acknowledgements is { Count: > 0 })
         {
-            bodyStack.Children.Add(new Border { Height = 1, Background = border, Margin = new Thickness(0, AtlasSpacing.S8) });
-            bodyStack.Children.Add(new TextBlock
+            var divider = new Border { Height = 1, Margin = new Thickness(0, AtlasSpacing.S8) };
+            _dividers.Add(divider);
+            bodyStack.Children.Add(divider);
+            bodyStack.Children.Add(Muted(new TextBlock
             {
                 Text = "THIRD-PARTY ACKNOWLEDGEMENTS",
                 FontSize = AtlasTypography.SectionLabelSize,
-                FontWeight = FontWeight.Bold,
-                Foreground = muted
-            });
+                FontWeight = FontWeight.Bold
+            }));
             foreach (var ack in acknowledgements)
             {
                 var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = AtlasSpacing.S6 };
-                row.Children.Add(new TextBlock { Text = $"• {ack.Name} — {ack.License}", FontSize = AtlasTypography.CalloutSize, Foreground = ink });
+                row.Children.Add(Ink(new TextBlock { Text = $"• {ack.Name} — {ack.License}", FontSize = AtlasTypography.CalloutSize }));
                 if (!string.IsNullOrWhiteSpace(ack.Url))
                 {
-                    var link = new Button
+                    var link = Accent(new Button
                     {
                         Content = ack.Url,
                         Background = Brushes.Transparent,
                         BorderThickness = new Thickness(0),
                         Padding = new Thickness(2, 0),
-                        Foreground = accent,
                         FontSize = AtlasTypography.MetaSize
-                    };
+                    });
                     var url = ack.Url;
                     link.Click += (_, _) => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
                     row.Children.Add(link);
@@ -217,16 +217,44 @@ public sealed class LicenseAgreementWindow : Window
             }
         }
 
-        var well = new Border
+        _well = new Border
         {
-            Background = surfaceMuted,
-            BorderBrush = border,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(AtlasRadius.Md),
             Child = new ScrollViewer { Content = bodyStack }
         };
-        root.Children.Add(well);
+        root.Children.Add(_well);
 
         Content = root;
+
+        AtlasTheme.BindLive(this, ApplyTheme);
+        ActivationGate.Attach(this, defaultButton);
+    }
+
+    private T Ink<T>(T control) where T : Control { _inkText.Add(control); return control; }
+    private T Muted<T>(T control) where T : Control { _mutedText.Add(control); return control; }
+    private T Accent<T>(T control) where T : Control { _accentText.Add(control); return control; }
+
+    /// <summary>Re-assigns every themed brush in place (no rebuild, so scroll position and text are kept).</summary>
+    private void ApplyTheme(bool dark)
+    {
+        var ink = AtlasDesignTokens.Ink.ForTheme(dark).ToBrush();
+        var muted = AtlasDesignTokens.InkMuted.ForTheme(dark).ToBrush();
+        var surfaceMuted = AtlasDesignTokens.SurfaceMuted.ForTheme(dark).ToBrush();
+        var border = AtlasDesignTokens.Border.ForTheme(dark).ToBrush();
+        var accent = AtlasDesignTokens.Accent.ForTheme(dark).ToBrush();
+        var onAccent = AtlasDesignTokens.OnAccent.ForTheme(dark).ToBrush();
+
+        foreach (var c in _inkText) c.SetValue(TextElement.ForegroundProperty, ink);
+        foreach (var c in _mutedText) c.SetValue(TextElement.ForegroundProperty, muted);
+        foreach (var c in _accentText) c.SetValue(TextElement.ForegroundProperty, accent);
+        foreach (var d in _dividers) d.Background = border;
+        if (_agreeBtn is not null)
+        {
+            _agreeBtn.Background = accent;
+            _agreeBtn.Foreground = onAccent;
+        }
+        _well.Background = surfaceMuted;
+        _well.BorderBrush = border;
     }
 }

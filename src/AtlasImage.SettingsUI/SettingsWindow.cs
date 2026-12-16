@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using AtlasImage.Core;
 using AtlasImage.Hotkeys;
 using AtlasKitWin.Theme;
@@ -21,7 +22,7 @@ public sealed class SettingsWindow : Window
     private readonly AppSettings _settings;
     private readonly IHotkeyService _hotkeys;
     private readonly Action? _onOpenAbout;
-    private readonly bool _isDark;
+    private bool _isDark;
 
     public SettingsWindow(AppSettings settings, IHotkeyService hotkeys, Action? onOpenAbout = null)
     {
@@ -38,6 +39,17 @@ public sealed class SettingsWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         AtlasTheme.ApplyWindowChrome(this);
 
+        Content = BuildTabs();
+
+        // Restyle live: rebuild the tabs (every setting is already persisted) on the next UI tick,
+        // never synchronously inside the Appearance combo's SelectionChanged.
+        Action<bool> onThemeChanged = dark => Dispatcher.UIThread.Post(() => Restyle(dark));
+        AtlasTheme.ThemeChanged += onThemeChanged;
+        Closed += (_, _) => AtlasTheme.ThemeChanged -= onThemeChanged;
+    }
+
+    private TabControl BuildTabs()
+    {
         var tabs = new TabControl
         {
             Margin = new Thickness(AtlasSpacing.S12)
@@ -47,8 +59,16 @@ public sealed class SettingsWindow : Window
         tabs.Items.Add(new TabItem { Header = "Capture", Content = BuildCaptureTab() });
         tabs.Items.Add(new TabItem { Header = "Destinations", Content = BuildDestinationsTab() });
         tabs.Items.Add(new TabItem { Header = "Editor", Content = BuildEditorTab() });
+        return tabs;
+    }
 
+    private void Restyle(bool dark)
+    {
+        _isDark = dark;
+        var selected = (Content as TabControl)?.SelectedIndex ?? 0;
+        var tabs = BuildTabs();
         Content = tabs;
+        tabs.SelectedIndex = Math.Max(0, selected);
     }
 
     private Control BuildGeneralTab()
@@ -252,7 +272,7 @@ public sealed class SettingsWindow : Window
         resetAllBtn.Click += async (_, _) =>
         {
             bool confirmed = false;
-            var yesBtn = new Button { Content = "Reset All", IsDefault = true, Background = AtlasDesignTokens.Danger.ForTheme(AtlasTheme.IsDark).ToBrush(), Foreground = Brushes.White };
+            var yesBtn = new Button { Content = "Reset All", IsDefault = true, Background = AtlasDesignTokens.Danger.ForTheme(_isDark).ToBrush(), Foreground = Brushes.White };
             var noBtn = new Button { Content = "Cancel", IsCancel = true };
             var confirmDlg = new Window
             {

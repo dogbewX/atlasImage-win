@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Documents;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
@@ -14,6 +15,10 @@ namespace AtlasKitWin.License;
 /// </summary>
 public sealed class AboutWindow : Window
 {
+    private readonly List<Control> _inkText = new();
+    private readonly List<Control> _mutedText = new();
+    private readonly List<Control> _accentText = new();
+
     public AboutWindow(
         string appName,
         string version,
@@ -28,12 +33,7 @@ public sealed class AboutWindow : Window
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
 
-        var isDark = AtlasTheme.IsDark;
-        AtlasTheme.ApplyWindowChrome(this, isDark);
-
-        var ink = AtlasDesignTokens.Ink.ForTheme(isDark).ToBrush();
-        var muted = AtlasDesignTokens.InkMuted.ForTheme(isDark).ToBrush();
-        var accent = AtlasDesignTokens.Accent.ForTheme(isDark).ToBrush();
+        AtlasTheme.ApplyWindowChrome(this);
 
         var root = new StackPanel
         {
@@ -53,30 +53,27 @@ public sealed class AboutWindow : Window
             });
         }
 
-        root.Children.Add(new TextBlock
+        root.Children.Add(Ink(new TextBlock
         {
             Text = appName,
             FontSize = AtlasTypography.Title2Size,
             FontWeight = FontWeight.Bold,
-            Foreground = ink,
             HorizontalAlignment = HorizontalAlignment.Center
-        });
+        }));
 
-        root.Children.Add(new TextBlock
+        root.Children.Add(Muted(new TextBlock
         {
             Text = $"Version {version}",
             FontSize = AtlasTypography.CalloutSize,
-            Foreground = muted,
             HorizontalAlignment = HorizontalAlignment.Center
-        });
+        }));
 
-        root.Children.Add(new TextBlock
+        root.Children.Add(Muted(new TextBlock
         {
             Text = AtlasEula.Copyright,
             FontSize = AtlasTypography.MetaSize,
-            Foreground = muted,
             HorizontalAlignment = HorizontalAlignment.Center
-        });
+        }));
 
         var links = new StackPanel
         {
@@ -85,22 +82,20 @@ public sealed class AboutWindow : Window
             HorizontalAlignment = HorizontalAlignment.Center
         };
 
-        var ghBtn = new Button
+        var ghBtn = Accent(new Button
         {
             Content = "GitHub Repository",
-            Foreground = accent,
             Background = Brushes.Transparent,
             BorderThickness = new Thickness(0)
-        };
+        });
         ghBtn.Click += (_, _) => Process.Start(new ProcessStartInfo(repoUrl) { UseShellExecute = true });
 
-        var eulaBtn = new Button
+        var eulaBtn = Accent(new Button
         {
             Content = "License & Acknowledgements…",
-            Foreground = accent,
             Background = Brushes.Transparent,
             BorderThickness = new Thickness(0)
-        };
+        });
         eulaBtn.Click += (_, _) =>
         {
             var win = new LicenseAgreementWindow(appName, privacySection, readOnly: true, acknowledgements);
@@ -124,5 +119,23 @@ public sealed class AboutWindow : Window
         root.Children.Add(closeBtn);
 
         Content = root;
+
+        AtlasTheme.BindLive(this, ApplyTheme);
+    }
+
+    private T Ink<T>(T control) where T : Control { _inkText.Add(control); return control; }
+    private T Muted<T>(T control) where T : Control { _mutedText.Add(control); return control; }
+    private T Accent<T>(T control) where T : Control { _accentText.Add(control); return control; }
+
+    /// <summary>Re-assigns every themed brush in place.</summary>
+    private void ApplyTheme(bool dark)
+    {
+        var ink = AtlasDesignTokens.Ink.ForTheme(dark).ToBrush();
+        var muted = AtlasDesignTokens.InkMuted.ForTheme(dark).ToBrush();
+        var accent = AtlasDesignTokens.Accent.ForTheme(dark).ToBrush();
+
+        foreach (var c in _inkText) c.SetValue(TextElement.ForegroundProperty, ink);
+        foreach (var c in _mutedText) c.SetValue(TextElement.ForegroundProperty, muted);
+        foreach (var c in _accentText) c.SetValue(TextElement.ForegroundProperty, accent);
     }
 }
