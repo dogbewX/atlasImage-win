@@ -1,7 +1,10 @@
 using System.Text;
 using AtlasKitWin.License;
+using AtlasKitWin.Theme;
 using AtlasKitWin.Tokens;
 using AtlasKitWin.Updates;
+using Avalonia.Controls;
+using Avalonia.Media;
 using Xunit;
 
 namespace AtlasKitWin.Tests;
@@ -99,6 +102,79 @@ public sealed class AtlasKitTests
         Assert.Equal(UpdatePresentationKind.BannerOnly, checker.ResolvePresentation(UpdateCheckTrigger.Scheduled, outcome, null).Kind);
         Assert.Equal(UpdatePresentationKind.Nothing, checker.ResolvePresentation(UpdateCheckTrigger.Launch, outcome, "1.2.0").Kind);
         Assert.Equal(UpdatePresentationKind.Dialog, checker.ResolvePresentation(UpdateCheckTrigger.Manual, outcome, "1.2.0").Kind);
+    }
+
+    [Fact]
+    public void AtlasTheme_RefreshFromSystem_FollowsOsOnlyInSystemMode()
+    {
+        var originalProvider = AtlasTheme.SystemDarkProvider;
+        var osDark = false;
+        var events = new List<bool>();
+        Action<bool> handler = dark => events.Add(dark);
+        try
+        {
+            AtlasTheme.SystemDarkProvider = () => osDark;
+            AtlasTheme.SetAppearance(null);
+            AtlasTheme.ThemeChanged += handler;
+
+            osDark = true;
+            Assert.True(AtlasTheme.RefreshFromSystem());
+            Assert.Equal(new[] { true }, events);
+
+            events.Clear();
+            Assert.False(AtlasTheme.RefreshFromSystem());
+            Assert.Empty(events);
+
+            foreach (var forced in new[] { true, false })
+            {
+                AtlasTheme.SetAppearance(forced);
+                events.Clear();
+                osDark = !osDark;
+                Assert.False(AtlasTheme.RefreshFromSystem());
+                Assert.Empty(events);
+                Assert.Equal(forced, AtlasTheme.IsDark);
+            }
+        }
+        finally
+        {
+            AtlasTheme.ThemeChanged -= handler;
+            AtlasTheme.SystemDarkProvider = originalProvider;
+            AtlasTheme.SetAppearance(null);
+        }
+    }
+
+    [Fact]
+    public void AtlasTheme_SetAppearance_UpdatesResourceDictionaryBrushesLive()
+    {
+        var originalProvider = AtlasTheme.SystemDarkProvider;
+        try
+        {
+            var resources = new ResourceDictionary();
+            foreach (var dark in new[] { true, false })
+            {
+                AtlasTheme.ApplyResources(resources, dark);
+                AssertBrush(resources, "AtlasStateIdleBrush", AtlasDesignTokens.StateIdle, dark);
+                AssertBrush(resources, "AtlasSurfaceBrush", AtlasDesignTokens.Surface, dark);
+                AssertBrush(resources, "AtlasInkBrush", AtlasDesignTokens.Ink, dark);
+                AssertBrush(resources, "AtlasAccentBrush", AtlasDesignTokens.Accent, dark);
+                var idle = Assert.IsType<Color>(resources["AtlasStateIdle"]);
+                Assert.Equal(Expected(AtlasDesignTokens.StateIdle, dark), idle);
+            }
+        }
+        finally
+        {
+            AtlasTheme.SystemDarkProvider = originalProvider;
+            AtlasTheme.SetAppearance(null);
+        }
+    }
+
+    private static Color Expected(ThemedRgb token, bool dark) =>
+        (dark ? token.Dark : token.Light).ToAvaloniaColor();
+
+    private static void AssertBrush(ResourceDictionary resources, string key, ThemedRgb token, bool dark)
+    {
+        var brush = Assert.IsType<SolidColorBrush>(resources[key]);
+        Assert.Equal(Expected(token, dark), brush.Color);
     }
 
     private sealed class FakeFetcher(byte[] data, int status) : IUpdateFetcher
