@@ -102,7 +102,11 @@ internal sealed class SelectionOverlayWindow : Window
             _canvas.Focus();
         };
 
-        Closed += (_, _) => _frozenScreen.Dispose();
+        Closed += (_, _) =>
+        {
+            _canvas.DisposeCursors();
+            _frozenScreen.Dispose();
+        };
     }
 
     internal void Complete(CaptureSelection? selection)
@@ -147,6 +151,9 @@ internal sealed class OverlayCanvas : Control
     private IReadOnlyList<CapturableWindow> _hoveredWindows = [];
     private int _hoveredWindowIndex;
 
+    private readonly Dictionary<StandardCursorType, Cursor> _cursorCache = new();
+    private StandardCursorType? _currentCursorType;
+
     public OverlayCanvas(
         SelectionOverlayWindow owner,
         AppSettings settings,
@@ -170,6 +177,35 @@ internal sealed class OverlayCanvas : Control
 
         if (_isWindowMode)
             UpdateHoveredWindows();
+        else
+            UpdateHoverCursor();
+    }
+
+    private void SetCursorType(StandardCursorType type)
+    {
+        if (_currentCursorType == type) return;
+        if (!_cursorCache.TryGetValue(type, out var cursor))
+        {
+            cursor = new Cursor(type);
+            _cursorCache[type] = cursor;
+        }
+        _currentCursorType = type;
+        Cursor = cursor;
+    }
+
+    private void UpdateHoverCursor()
+    {
+        var hit = _selection is { } sel ? SelectionGeometry.HitTest(sel, _cursorGlobal) : ResizeHandle.None;
+        SetCursorType(SelectionGeometry.CursorForHit(hit));
+    }
+
+    internal void DisposeCursors()
+    {
+        Cursor = null;
+        _currentCursorType = null;
+        foreach (var cursor in _cursorCache.Values)
+            cursor.Dispose();
+        _cursorCache.Clear();
     }
 
     private PointD ToGlobalPixel(Point localPoint)
@@ -193,7 +229,12 @@ internal sealed class OverlayCanvas : Control
 
         if (_isDragging)
         {
-            if (_activeHandle != ResizeHandle.None)
+            if (_activeHandle == ResizeHandle.Inside)
+            {
+                var delta = new PointD(_cursorGlobal.X - _dragStart.X, _cursorGlobal.Y - _dragStart.Y);
+                _selection = SelectionGeometry.MoveClamped(_dragInitialRect, delta, _virtualBounds);
+            }
+            else if (_activeHandle != ResizeHandle.None)
             {
                 var delta = new PointD(_cursorGlobal.X - _dragStart.X, _cursorGlobal.Y - _dragStart.Y);
                 _selection = SelectionGeometry.Clamp(
@@ -214,6 +255,10 @@ internal sealed class OverlayCanvas : Control
                     _virtualBounds);
             }
             _lastDragPoint = _cursorGlobal;
+        }
+        else
+        {
+            UpdateHoverCursor();
         }
 
         InvalidateVisual();
@@ -248,6 +293,7 @@ internal sealed class OverlayCanvas : Control
             {
                 _activeHandle = hit;
                 _dragInitialRect = existing;
+                SetCursorType(SelectionGeometry.CursorForHit(hit));
                 InvalidateVisual();
                 return;
             }
@@ -255,6 +301,7 @@ internal sealed class OverlayCanvas : Control
 
         _activeHandle = ResizeHandle.None;
         _selection = new RectD(_cursorGlobal.X, _cursorGlobal.Y, 0, 0);
+        SetCursorType(StandardCursorType.Cross);
         InvalidateVisual();
     }
 
@@ -267,7 +314,9 @@ internal sealed class OverlayCanvas : Control
 
         if (_activeHandle != ResizeHandle.None)
         {
+            // Interior move or handle resize: keep the overlay open; Return confirms, Escape cancels.
             _activeHandle = ResizeHandle.None;
+            UpdateHoverCursor();
             InvalidateVisual();
             return;
         }
@@ -279,6 +328,7 @@ internal sealed class OverlayCanvas : Control
         else
         {
             _selection = null;
+            UpdateHoverCursor();
             InvalidateVisual();
         }
     }

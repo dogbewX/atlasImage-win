@@ -1,4 +1,5 @@
 using AtlasImage.Core;
+using Avalonia.Input;
 
 namespace AtlasImage.CaptureWin;
 
@@ -62,13 +63,33 @@ public static class SelectionGeometry
 
     public static ResizeHandle HitTest(RectD rect, PointD point)
     {
-        foreach (var (handle, pos) in GetHandlePoints(rect))
+        var r = rect.Standardized();
+        if (r.Width < MinSelectionSize || r.Height < MinSelectionSize)
+            return ResizeHandle.None;
+
+        foreach (var (handle, pos) in GetHandlePoints(r))
         {
             if (Math.Abs(point.X - pos.X) <= HandleHitRadius && Math.Abs(point.Y - pos.Y) <= HandleHitRadius)
                 return handle;
         }
-        return rect.Contains(point) ? ResizeHandle.Inside : ResizeHandle.None;
+        return r.Contains(point) ? ResizeHandle.Inside : ResizeHandle.None;
     }
+
+    /// <summary>Moves the rect by delta without resizing, then clamps it inside bounds (which may have negative origin).</summary>
+    public static RectD MoveClamped(RectD original, PointD delta, RectD bounds) =>
+        Clamp(ApplyHandleDrag(original, ResizeHandle.Inside, delta, false), bounds);
+
+    public static StandardCursorType CursorForHit(ResizeHandle hit) => hit switch
+    {
+        ResizeHandle.TopLeft => StandardCursorType.TopLeftCorner,
+        ResizeHandle.BottomRight => StandardCursorType.BottomRightCorner,
+        ResizeHandle.TopRight => StandardCursorType.TopRightCorner,
+        ResizeHandle.BottomLeft => StandardCursorType.BottomLeftCorner,
+        ResizeHandle.Top or ResizeHandle.Bottom => StandardCursorType.SizeNorthSouth,
+        ResizeHandle.Left or ResizeHandle.Right => StandardCursorType.SizeWestEast,
+        ResizeHandle.Inside => StandardCursorType.SizeAll,
+        _ => StandardCursorType.Cross,
+    };
 
     public static RectD ApplyHandleDrag(RectD original, ResizeHandle handle, PointD delta, bool constrainSquare)
     {
