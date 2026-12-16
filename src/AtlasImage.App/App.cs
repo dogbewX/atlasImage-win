@@ -203,6 +203,12 @@ public sealed class App : Application
             Sep()
         };
 
+        if (_services.Hotkeys.HasRegistrationFailures)
+        {
+            items.Insert(0, Entry(ShortcutConflicts.RegistrationFailureMenuLabel, null, ShowSettings, danger: true));
+            items.Insert(1, Sep());
+        }
+
         if (_availableUpdate is { } upd)
             items.Add(Entry($"Update Available: {upd.Version}…", null, () => ShowUpdateDialog(upd), accent: true));
 

@@ -47,7 +47,7 @@ See [`docs/RELEASING.md`](docs/RELEASING.md) for signing, NativeAOT, and release
 | `src/AtlasImage.Core` | Shared contracts, atomic JSON `AppSettings`, `BulletOptions`, `FilenamePattern`, `FlowPolicy`, `ExportBuilder`, `SettingsTransfer` |
 | `src/AtlasImage.Annotations` | Pure Document/Layer/Annotation model, transforms, filters, flood fill, pixel lift, unified Skia `Renderer`, Mac↔Windows `DocumentCodec` |
 | `src/AtlasImage.CaptureWin` | Multi-DPI `DisplayGeometry`, `WindowsCapturer`, `SelectionOverlayWindow` + 8× loupe, `CountdownHudWindow` |
-| `src/AtlasImage.Hotkeys` | Win32 `RegisterHotKey` service, conflict & Windows-reserved detection, `HotkeyRecorderControl` |
+| `src/AtlasImage.Hotkeys` | Win32 `RegisterHotKey` service with per-action registration diagnostics, global hotkey suspension while `HotkeyRecorderControl` is recording, and 60 s + wake/unlock self-heal; conflict & Windows-reserved detection |
 | `src/AtlasImage.Destinations` | 7-format `ImageEncoder`, Win32 Clipboard/File/Mail/Share/Print destinations, `DestinationPickerWindow` |
 | `src/AtlasImage.SettingsUI` | 5-tab `SettingsWindow`, `LoginItemManager` |
 | `src/AtlasImage.EditorUI` | Multi-window `EditorWindow`, 20-tool `EditorCanvasControl`, `InspectorPanel` + Layers, Dialogs, `SidecarStore` |
