@@ -58,7 +58,7 @@ public static unsafe class Win32Clipboard
                         fixed (char* p = chars)
                             DragQueryFileW(hDrop, i, p, len + 1);
                         var path = new string(chars, 0, (int)len);
-                        if (File.Exists(path) && ImageEncoder.FromExtension(Path.GetExtension(path)) is not null)
+                        if (File.Exists(path) && IsImageFilePath(path))
                         {
                             var bmp = SKBitmap.Decode(path);
                             if (bmp is not null) return (bmp, path);
@@ -97,6 +97,51 @@ public static unsafe class Win32Clipboard
             CloseClipboard();
         }
     }
+
+    /// <summary>
+    /// Fast check for an image on the clipboard without reading or decoding bitmap data.
+    /// True when PNG/DIBV5/DIB is available, or when CF_HDROP lists an existing image file.
+    /// </summary>
+    public static bool HasImage()
+    {
+        try
+        {
+            if (CF_PNG != 0 && IsClipboardFormatAvailable(CF_PNG)) return true;
+            if (IsClipboardFormatAvailable(CF_DIBV5) || IsClipboardFormatAvailable(CF_DIB)) return true;
+            if (!IsClipboardFormatAvailable(CF_HDROP)) return false;
+
+            if (!OpenClipboardWithRetry()) return false;
+            try
+            {
+                var hDrop = GetClipboardData(CF_HDROP);
+                if (hDrop == IntPtr.Zero) return false;
+                var count = DragQueryFileW(hDrop, 0xFFFFFFFFu, null, 0);
+                for (uint i = 0; i < count; i++)
+                {
+                    var len = DragQueryFileW(hDrop, i, null, 0);
+                    if (len == 0) continue;
+                    var chars = new char[len + 1];
+                    fixed (char* p = chars)
+                        DragQueryFileW(hDrop, i, p, len + 1);
+                    var path = new string(chars, 0, (int)len);
+                    if (IsImageFilePath(path) && File.Exists(path)) return true;
+                }
+                return false;
+            }
+            finally
+            {
+                CloseClipboard();
+            }
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>True when the path's extension is one AtlasImage can open as an image.</summary>
+    public static bool IsImageFilePath(string? path) =>
+        ImageEncoder.FromExtension(Path.GetExtension(path)) is not null;
 
     private static bool OpenClipboardWithRetry()
     {
