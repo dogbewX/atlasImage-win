@@ -209,7 +209,7 @@ public sealed class App : Application
             _services.Settings,
             new TrayMenuCommands(this, desktop),
             _services.Hotkeys.GetDisplayString,
-            hasHotkeyFailures: false, // #002: pass _services.Hotkeys.HasRegistrationFailures here once it exists.
+            hasHotkeyFailures: _services.Hotkeys.HasRegistrationFailures,
             _availableUpdate?.Version,
             Win32Clipboard.HasImage());
 
