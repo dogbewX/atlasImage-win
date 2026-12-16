@@ -21,6 +21,9 @@ public sealed class HotkeyRecorderControl : Button
 
     public event Action<HotkeyCombo?>? ComboChanged;
 
+    /// <summary>Raised once per real transition of the recording state (true = started, false = ended).</summary>
+    public event Action<bool>? RecordingStateChanged;
+
     public HotkeyCombo? Combo
     {
         get => _combo;
@@ -53,18 +56,13 @@ public sealed class HotkeyRecorderControl : Button
 
         Click += (_, _) =>
         {
-            _recording = !_recording;
-            UpdateVisual();
+            SetRecording(!_recording);
             if (_recording) Focus();
         };
 
         LostFocus += (_, _) =>
         {
-            if (_recording)
-            {
-                _recording = false;
-                UpdateVisual();
-            }
+            SetRecording(false);
         };
 
         UpdateVisual();
@@ -81,8 +79,7 @@ public sealed class HotkeyRecorderControl : Button
         e.Handled = true;
         if (e.Key == Key.Escape)
         {
-            _recording = false;
-            UpdateVisual();
+            SetRecording(false);
             return;
         }
 
@@ -98,9 +95,26 @@ public sealed class HotkeyRecorderControl : Button
 
         var mods = HotkeyDefaults.ToHotkeyModifiers(e.KeyModifiers);
         _combo = new HotkeyCombo(vk, mods);
-        _recording = false;
-        UpdateVisual();
+        SetRecording(false);
         ComboChanged?.Invoke(_combo);
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        SetRecording(false);
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    private void SetRecording(bool recording)
+    {
+        if (_recording == recording)
+        {
+            UpdateVisual();
+            return;
+        }
+        _recording = recording;
+        UpdateVisual();
+        RecordingStateChanged?.Invoke(recording);
     }
 
     private void UpdateVisual()
