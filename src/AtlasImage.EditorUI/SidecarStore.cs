@@ -5,7 +5,7 @@ using SkiaSharp;
 
 namespace AtlasImage.EditorUI;
 
-public sealed record SidecarLoadResult(Document Document, string? Subtitle, string? WarningNotification);
+public sealed record SidecarLoadResult(Document Document, string? Subtitle, string? WarningNotification, bool LoadedFromSidecar = false);
 
 public static class SidecarStore
 {
@@ -44,10 +44,10 @@ public static class SidecarStore
             if (sizeMismatch || newerImage)
             {
                 var rebased = DocumentOps.Normalized(sidecarDoc with { Image = plainRef, CanvasSize = plainRef.PointSize });
-                return new SidecarLoadResult(rebased, "Image changed since annotations were saved", null);
+                return new SidecarLoadResult(rebased, "Image changed since annotations were saved", null, LoadedFromSidecar: true);
             }
 
-            return new SidecarLoadResult(sidecarDoc, "Loaded annotations from sidecar", null);
+            return new SidecarLoadResult(sidecarDoc, "Loaded annotations from sidecar", null, LoadedFromSidecar: true);
         }
         catch (UnsupportedSchemaException ex)
         {
@@ -68,7 +68,7 @@ public static class ImageImporter
 {
     private static readonly HashSet<string> SupportedExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".webp", ".heic"
+        ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".webp", ".heic", ".heif"
     };
 
     public static bool IsSupportedImageFile(string path) =>
@@ -77,9 +77,30 @@ public static class ImageImporter
     public static (SKBitmap Bitmap, double Scale) LoadImage(string path)
     {
         var bytes = File.ReadAllBytes(path);
-        var bmp = SKBitmap.Decode(bytes) ?? throw new InvalidDataException($"Could not decode image: {path}");
-        var scale = DetectPngScale(bytes);
-        return (bmp, scale);
+        SKBitmap? bmp;
+        try
+        {
+            bmp = SKBitmap.Decode(bytes);
+        }
+        catch (ArgumentException)
+        {
+            bmp = null; // Skia throws "codec is null" for formats it does not recognise.
+        }
+        if (bmp is not null)
+            return (bmp, DetectPngScale(bytes));
+
+        // Skia cannot decode HEIC/HEIF (and some TIFF variants): fall back to Windows Imaging Component.
+        try
+        {
+            return WicImageDecoder.Decode(bytes);
+        }
+        catch (Exception inner)
+        {
+            var ext = Path.GetExtension(path);
+            if (ext.Equals(".heic", StringComparison.OrdinalIgnoreCase) || ext.Equals(".heif", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("HEIC decoding requires Microsoft's HEIF Image Extensions from the Microsoft Store.", inner);
+            throw new InvalidDataException($"Could not decode image: {path}", inner);
+        }
     }
 
     private static double DetectPngScale(byte[] bytes)
@@ -104,5 +125,68 @@ public static class ImageImporter
             pos += 12 + (int)len;
         }
         return 1.0;
+    }
+}
+
+/// <summary>Decodes images through WinRT BitmapDecoder (WIC), including HEIC/HEIF when the HEIF extension is installed.</summary>
+public static class WicImageDecoder
+{
+    public static (SKBitmap Bitmap, double Scale) Decode(byte[] bytes)
+    {
+        try
+        {
+            return DecodeAsync(bytes).GetAwaiter().GetResult();
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidDataException("Windows Imaging Component could not decode the image.", ex);
+        }
+    }
+
+    private static async Task<(SKBitmap Bitmap, double Scale)> DecodeAsync(byte[] bytes)
+    {
+        using var ras = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+        using (var writer = new Windows.Storage.Streams.DataWriter(ras.GetOutputStreamAt(0)))
+        {
+            writer.WriteBytes(bytes);
+            await writer.StoreAsync();
+            await writer.FlushAsync();
+            writer.DetachStream();
+        }
+        ras.Seek(0);
+
+        var decoder = await Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(ras);
+        double dpiX = decoder.DpiX;
+        double scale = dpiX >= 120 ? Math.Round(dpiX / 72.0, 2) : 1.0;
+
+        using var soft = await decoder.GetSoftwareBitmapAsync(
+            Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8,
+            Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied);
+        int w = soft.PixelWidth, h = soft.PixelHeight;
+        var pixels = new byte[w * h * 4];
+        soft.CopyToBuffer(System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.AsBuffer(pixels));
+
+        var bmp = new SKBitmap(new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul));
+        try
+        {
+            var dst = bmp.GetPixels();
+            int rowBytes = bmp.RowBytes;
+            if (rowBytes == w * 4)
+            {
+                System.Runtime.InteropServices.Marshal.Copy(pixels, 0, dst, pixels.Length);
+            }
+            else
+            {
+                for (int y = 0; y < h; y++)
+                    System.Runtime.InteropServices.Marshal.Copy(pixels, y * w * 4, dst + y * rowBytes, w * 4);
+            }
+            bmp.NotifyPixelsChanged();
+            return (bmp, scale);
+        }
+        catch
+        {
+            bmp.Dispose();
+            throw;
+        }
     }
 }
