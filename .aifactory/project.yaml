@@ -1,0 +1,11 @@
+# aiFactory project settings for AtlasImage for Windows.
+version: 1
+base_branch: main
+checks:
+  - pwsh -NoProfile -File scripts/check.ps1
+quick_check: pwsh -NoProfile -File scripts/check.ps1 -Quick
+max_jobs: 3
+fixme_default: true
+github:
+  repo: dogbewX/atlasImage-win
+  checks: false
