@@ -8,6 +8,7 @@
     <PackageReference Include="Avalonia" />
     <PackageReference Include="Avalonia.Themes.Fluent" />
     <PackageReference Include="SkiaSharp" />
+    <PackageReference Include="Microsoft.Win32.SystemEvents" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="..\..\design\tokens.json" Link="Resources\tokens.json" LogicalName="AtlasKitWin.Resources.tokens.json" />
