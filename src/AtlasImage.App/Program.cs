@@ -25,15 +25,19 @@ internal static class Program
         InstallExceptionHandlers();
 
         AppLogger.Info("App", $"Starting {Product.Name} {Product.Version} on Windows.");
-        return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+        return BuildAvaloniaApp()
+            // Dispatcher.UIThread must not be touched before platform setup, or Avalonia locks in a null dispatcher.
+            .AfterSetup(_ => Dispatcher.UIThread.UnhandledException += (_, e) =>
+                e.Handled = AppLogger.HandleUnhandledException("Dispatcher", e.Exception, AppSettings.Shared.DebugMode))
+            .StartWithClassicDesktopLifetime(args);
     }
 
-    /// <summary>Always-on exception guard; DebugMode is read when each event fires.</summary>
+    /// <summary>
+    /// Always-on exception guard; DebugMode is read when each event fires. The Dispatcher handler is
+    /// attached in <c>AfterSetup</c> in <see cref="Main"/>, once Avalonia's platform is initialised.
+    /// </summary>
     private static void InstallExceptionHandlers()
     {
-        Dispatcher.UIThread.UnhandledException += (_, e) =>
-            e.Handled = AppLogger.HandleUnhandledException("Dispatcher", e.Exception, AppSettings.Shared.DebugMode);
-
         TaskScheduler.UnobservedTaskException += (_, e) =>
         {
             if (AppLogger.HandleUnhandledException("UnobservedTask", e.Exception, AppSettings.Shared.DebugMode))
