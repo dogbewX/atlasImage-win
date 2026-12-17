@@ -38,9 +38,7 @@ dotnet run --project src\AtlasImage.App\AtlasImage.App.csproj -- -atlas.eula.acc
 .\scripts\sync-suite.ps1 -Version 1.1.0
 ```
 
-`release.ps1` emits aiFactory `::step` markers (tests, build, sign, package), skips the tests step when `AIFACTORY_SUITE_PASSED_SHA` equals `HEAD`, and stages the publish output under `build.noindex/` (artifacts land in `dist/`).
-
-See [`docs/RELEASING.md`](docs/RELEASING.md) for signing, NativeAOT, and release details, and [`CHANGELOG.md`](CHANGELOG.md) for release history.
+See [`docs/RELEASING.md`](docs/RELEASING.md) for signing, NativeAOT, `::step` markers, `build.noindex/` staging and release details, and [`CHANGELOG.md`](CHANGELOG.md) for release history.
 
 ## Solution Layout
 
