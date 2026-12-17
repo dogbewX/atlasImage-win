@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
@@ -382,4 +383,217 @@ public static class EditorDialogs
         await dlg.ShowDialog(owner);
         return choice;
     }
+
+    public static async Task<UnsavedChangesChoice> ShowUnsavedChangesPromptAsync(Window owner)
+    {
+        var isDark = AtlasTheme.IsDark;
+        var choice = UnsavedChangesChoice.Cancel; // title-bar X keeps Cancel
+        var saveBtn = new Button { Content = "Save", IsDefault = true, Background = AtlasDesignTokens.Accent.ForTheme(isDark).ToBrush(), Foreground = AtlasDesignTokens.OnAccent.ForTheme(isDark).ToBrush() };
+        var dontSaveBtn = new Button { Content = "Don't Save" };
+        var cancelBtn = new Button { Content = "Cancel", IsCancel = true };
+
+        var dlg = new Window
+        {
+            Title = "AtlasImage",
+            Width = 400,
+            Height = 170,
+            CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = new StackPanel
+            {
+                Margin = new Thickness(AtlasSpacing.S20),
+                Spacing = AtlasSpacing.S12,
+                Children =
+                {
+                    new TextBlock { Text = "Do you want to save your screenshot?", FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap },
+                    new TextBlock { Text = "Your changes will be lost if you don't save them.", TextWrapping = TextWrapping.Wrap },
+                    new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8, Margin = new Thickness(0, 8, 0, 0), Children = { cancelBtn, dontSaveBtn, saveBtn } }
+                }
+            }
+        };
+        AtlasTheme.ApplyWindowChrome(dlg, isDark);
+        saveBtn.Click += (_, _) => { choice = UnsavedChangesChoice.Save; dlg.Close(); };
+        dontSaveBtn.Click += (_, _) => { choice = UnsavedChangesChoice.DontSave; dlg.Close(); };
+        cancelBtn.Click += (_, _) => { choice = UnsavedChangesChoice.Cancel; dlg.Close(); };
+
+        await dlg.ShowDialog(owner);
+        return choice;
+    }
+
+    public static async Task<(Rgba Color, bool ApplyToColor2)?> ShowColorPickerAsync(Window owner, Rgba initial, bool targetColor2)
+    {
+        var isDark = AtlasTheme.IsDark;
+        var (h, s, v) = ColorPickerMath.ToHsv(initial);
+        double a = Math.Clamp(initial.A, 0, 1);
+        bool updating = false;
+
+        static IBrush BrushOf(Rgba c) => new SolidColorBrush(Color.FromArgb(
+            (byte)Math.Clamp(Math.Round(c.A * 255), 0, 255),
+            (byte)Math.Clamp(Math.Round(c.R * 255), 0, 255),
+            (byte)Math.Clamp(Math.Round(c.G * 255), 0, 255),
+            (byte)Math.Clamp(Math.Round(c.B * 255), 0, 255)));
+
+        Border Swatch(Rgba c, string tip)
+        {
+            var b = new Border
+            {
+                Width = 56,
+                Height = 40,
+                CornerRadius = new CornerRadius(AtlasRadius.Xs),
+                BorderBrush = AtlasDesignTokens.Border.ForTheme(isDark).ToBrush(),
+                BorderThickness = new Thickness(1),
+                Background = BrushOf(c)
+            };
+            ToolTip.SetTip(b, tip);
+            return b;
+        }
+
+        var initialSwatch = Swatch(initial, "Initial colour");
+        var previewSwatch = Swatch(initial, "New colour");
+
+        Slider MakeSlider(double max) => new() { Minimum = 0, Maximum = max, Width = 200, VerticalAlignment = VerticalAlignment.Center };
+        var hSlider = MakeSlider(360);
+        var sSlider = MakeSlider(100);
+        var vSlider = MakeSlider(100);
+        var aSlider = MakeSlider(100);
+        TextBlock MakeReadout() => new() { Width = 44, VerticalAlignment = VerticalAlignment.Center, FontFamily = new FontFamily(AtlasTypography.MonoFamily), FontSize = AtlasTypography.MetaSize };
+        var hLbl = MakeReadout();
+        var sLbl = MakeReadout();
+        var vLbl = MakeReadout();
+        var aLbl = MakeReadout();
+
+        NumericUpDown MakeChannel() => new() { Minimum = 0, Maximum = 255, Increment = 1, FormatString = "0", Width = 120 };
+        var rBox = MakeChannel();
+        var gBox = MakeChannel();
+        var bBox = MakeChannel();
+
+        var hexBox = new TextBox { Width = 120, FontFamily = new FontFamily(AtlasTypography.MonoFamily), Watermark = "#RRGGBB" };
+
+        Rgba Current() => ColorPickerMath.FromHsv(h, s, v, a);
+
+        void Sync(bool fromHex = false)
+        {
+            updating = true;
+            var c = Current();
+            hSlider.Value = h;
+            sSlider.Value = s * 100;
+            vSlider.Value = v * 100;
+            aSlider.Value = a * 100;
+            hLbl.Text = $"{Math.Round(h)}°";
+            sLbl.Text = $"{Math.Round(s * 100)}%";
+            vLbl.Text = $"{Math.Round(v * 100)}%";
+            aLbl.Text = $"{Math.Round(a * 100)}%";
+            rBox.Value = (decimal)Math.Round(c.R * 255);
+            gBox.Value = (decimal)Math.Round(c.G * 255);
+            bBox.Value = (decimal)Math.Round(c.B * 255);
+            if (!fromHex) hexBox.Text = ColorPickerMath.ToHex(c);
+            previewSwatch.Background = BrushOf(c);
+            updating = false;
+        }
+
+        void SetFromRgb(Rgba c, bool fromHex = false)
+        {
+            var (nh, ns, nv) = ColorPickerMath.ToHsv(c);
+            // Keep the hue for greys/black so the hue slider doesn't jump to 0.
+            if (ns > 0 && nv > 0) h = nh;
+            s = ns;
+            v = nv;
+            a = Math.Clamp(c.A, 0, 1);
+            Sync(fromHex);
+        }
+
+        void OnSlider(Slider sl, Action<double> set)
+        {
+            sl.PropertyChanged += (_, e) =>
+            {
+                if (e.Property != RangeBase.ValueProperty || updating) return;
+                set(sl.Value);
+                Sync();
+            };
+        }
+        OnSlider(hSlider, x => h = x);
+        OnSlider(sSlider, x => s = x / 100);
+        OnSlider(vSlider, x => v = x / 100);
+        OnSlider(aSlider, x => a = x / 100);
+
+        void OnChannelChanged()
+        {
+            if (updating) return;
+            SetFromRgb(new Rgba((double)(rBox.Value ?? 0) / 255, (double)(gBox.Value ?? 0) / 255, (double)(bBox.Value ?? 0) / 255, a));
+        }
+        rBox.ValueChanged += (_, _) => OnChannelChanged();
+        gBox.ValueChanged += (_, _) => OnChannelChanged();
+        bBox.ValueChanged += (_, _) => OnChannelChanged();
+
+        hexBox.TextChanged += (_, _) =>
+        {
+            if (updating) return;
+            if (ColorPickerMath.TryParseHex(hexBox.Text, out var c)) SetFromRgb(c, fromHex: true);
+        };
+        hexBox.LostFocus += (_, _) => { if (!updating) Sync(); };
+
+        Sync();
+
+        (Rgba, bool)? result = null;
+        var apply1Btn = new Button { Content = "Apply to Colour 1", IsDefault = !targetColor2 };
+        var apply2Btn = new Button { Content = "Apply to Colour 2", IsDefault = targetColor2 };
+        var defaultBtn = targetColor2 ? apply2Btn : apply1Btn;
+        defaultBtn.Background = AtlasDesignTokens.Accent.ForTheme(isDark).ToBrush();
+        defaultBtn.Foreground = AtlasDesignTokens.OnAccent.ForTheme(isDark).ToBrush();
+        var cancelBtn = new Button { Content = "Cancel", IsCancel = true };
+
+        static StackPanel Row(string label, Control control, Control? trailing = null)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+            row.Children.Add(new TextBlock { Text = label, Width = 80, VerticalAlignment = VerticalAlignment.Center });
+            row.Children.Add(control);
+            if (trailing is not null) row.Children.Add(trailing);
+            return row;
+        }
+
+        var dlg = new Window
+        {
+            Title = "Colour Picker",
+            Width = 420,
+            Height = 500,
+            CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = new StackPanel
+            {
+                Margin = new Thickness(AtlasSpacing.S20),
+                Spacing = AtlasSpacing.S10,
+                Children =
+                {
+                    new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal,
+                        Spacing = 10,
+                        Children =
+                        {
+                            new StackPanel { Spacing = 2, Children = { initialSwatch, new TextBlock { Text = "Initial", FontSize = AtlasTypography.MetaSize } } },
+                            new StackPanel { Spacing = 2, Children = { previewSwatch, new TextBlock { Text = "New", FontSize = AtlasTypography.MetaSize } } }
+                        }
+                    },
+                    Row("Hue:", hSlider, hLbl),
+                    Row("Saturation:", sSlider, sLbl),
+                    Row("Value:", vSlider, vLbl),
+                    Row("Alpha:", aSlider, aLbl),
+                    Row("Red:", rBox),
+                    Row("Green:", gBox),
+                    Row("Blue:", bBox),
+                    Row("Hex:", hexBox),
+                    new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8, Margin = new Thickness(0, 8, 0, 0), Children = { cancelBtn, apply1Btn, apply2Btn } }
+                }
+            }
+        };
+        AtlasTheme.ApplyWindowChrome(dlg, isDark);
+        cancelBtn.Click += (_, _) => { result = null; dlg.Close(); };
+        apply1Btn.Click += (_, _) => { result = (Current(), false); dlg.Close(); };
+        apply2Btn.Click += (_, _) => { result = (Current(), true); dlg.Close(); };
+
+        await dlg.ShowDialog(owner);
+        return result;
+    }
 }
+
+public enum UnsavedChangesChoice { Save, DontSave, Cancel }
