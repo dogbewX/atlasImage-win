@@ -32,13 +32,15 @@ dotnet run --project src\AtlasImage.App\AtlasImage.App.csproj
 dotnet run --project src\AtlasImage.App\AtlasImage.App.csproj -- -atlas.eula.acceptedVersion 1
 
 # Package Inno Setup installer (.exe) + self-contained single-file portable zip
-.\scripts\release.ps1 -Version 1.0.0 -Runtime win-x64
+.\scripts\release.ps1 -Version 1.1.0 -Runtime win-x64
 
-# Sync Windows release into dogbewX/AtlasSuite (release/win/)
-.\scripts\sync-suite.ps1 -Version 1.0.0
+# Sync Windows release into dogbewX/AtlasSuite (releases/windows/atlasimage/; removes legacy release/win/ AtlasImage files)
+.\scripts\sync-suite.ps1 -Version 1.1.0
 ```
 
-See [`docs/RELEASING.md`](docs/RELEASING.md) for signing, NativeAOT, and release details.
+`release.ps1` emits aiFactory `::step` markers (tests, build, sign, package), skips the tests step when `AIFACTORY_SUITE_PASSED_SHA` equals `HEAD`, and stages the publish output under `build.noindex/` (artifacts land in `dist/`).
+
+See [`docs/RELEASING.md`](docs/RELEASING.md) for signing, NativeAOT, and release details, and [`CHANGELOG.md`](CHANGELOG.md) for release history.
 
 ## Solution Layout
 
