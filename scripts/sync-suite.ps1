@@ -1,17 +1,20 @@
-# Syncs a built Windows release of AtlasImage into dogbewX/AtlasSuite under release/win/
-# Replaces only AtlasImage for Windows' entry in versions.json, README.md, and release/win/ files.
-# Never touches releases/mac/ or downloads/.
+# Syncs a built Windows release of AtlasImage into dogbewX/AtlasSuite under releases/windows/atlasimage/
+# Replaces only AtlasImage for Windows' entry in versions.json, README.md, and its release files.
+# Removes legacy AtlasImage-* files from release/win/ (and the folders if left empty).
+# Never touches releases/mac/, downloads/ or any other app's files.
 param(
-    [string]$Version = "1.0.0",
+    [string]$Version = "1.1.0",
     [string]$SuiteRepoUrl = "https://github.com/dogbewX/AtlasSuite.git",
     [string]$ReleaseDate = (Get-Date -Format "yyyy-MM-dd"),
+    [string]$DistDir = "",
+    [string]$WorkDir = "",
     [switch]$DryRun
 )
 
 $ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$distDir = Join-Path $repoRoot "dist"
+$distDir = if ([string]::IsNullOrWhiteSpace($DistDir)) { Join-Path $repoRoot "dist" } else { $DistDir }
 $installerFile = Join-Path $distDir "AtlasImage-$Version-setup-x64.exe"
 $zipFile = Join-Path $distDir "AtlasImage-$Version-win-x64.zip"
 
@@ -24,17 +27,30 @@ if ((Get-Item $installerFile).Length -gt $maxBytes) {
     throw "Installer exceeds GitHub 95 MB safety limit: $installerFile"
 }
 
-$workDir = Join-Path $env:TEMP ("AtlasSuiteSync_" + [Guid]::NewGuid().ToString("N"))
-git clone --depth 1 $SuiteRepoUrl $workDir
+$workDir = if ([string]::IsNullOrWhiteSpace($WorkDir)) {
+    Join-Path ([System.IO.Path]::GetTempPath()) ("AtlasSuiteSync_" + [Guid]::NewGuid().ToString("N"))
+} else { $WorkDir }
+# --no-local keeps --depth meaningful (and quiet) when -SuiteRepoUrl is a local bare-repo path
+git clone --depth 1 --no-local $SuiteRepoUrl $workDir
 if ($LASTEXITCODE -ne 0) { throw "Failed to clone $SuiteRepoUrl" }
 
 try {
-    $winDir = Join-Path $workDir "release\win"
+    $winDir = Join-Path $workDir "releases\windows\atlasimage"
     New-Item -ItemType Directory -Force -Path $winDir | Out-Null
 
-    # Remove previous AtlasImage Windows installers in release/win only
-    Get-ChildItem -Path $winDir -Filter "AtlasImage-*-setup-*.exe" -ErrorAction SilentlyContinue | Remove-Item -Force
-    Get-ChildItem -Path $winDir -Filter "AtlasImage-*-win-*.zip" -ErrorAction SilentlyContinue | Remove-Item -Force
+    # Remove previous AtlasImage files in releases/windows/atlasimage only
+    Get-ChildItem -Path $winDir -Filter "AtlasImage-*" -File -ErrorAction SilentlyContinue | Remove-Item -Force
+
+    # Legacy cleanup: AtlasImage-* files in release/win, then empty release/win and release folders
+    $legacyRoot = Join-Path $workDir "release"
+    $legacyWin = Join-Path $legacyRoot "win"
+    if (Test-Path $legacyWin) {
+        Get-ChildItem -Path $legacyWin -Filter "AtlasImage-*" -File | Remove-Item -Force
+        if (-not (Get-ChildItem -Path $legacyWin -Force)) { Remove-Item -Force $legacyWin }
+    }
+    if ((Test-Path $legacyRoot) -and -not (Get-ChildItem -Path $legacyRoot -Force)) {
+        Remove-Item -Force $legacyRoot
+    }
 
     Copy-Item $installerFile (Join-Path $winDir (Split-Path -Leaf $installerFile))
     $hasZip = (Test-Path $zipFile) -and ((Get-Item $zipFile).Length -le $maxBytes)
@@ -42,7 +58,7 @@ try {
         Copy-Item $zipFile (Join-Path $winDir (Split-Path -Leaf $zipFile))
     }
 
-    $rawBase = "https://github.com/dogbewX/AtlasSuite/raw/main/release/win"
+    $rawBase = "https://github.com/dogbewX/AtlasSuite/raw/main/releases/windows/atlasimage"
     $installerUrl = "$rawBase/$(Split-Path -Leaf $installerFile)"
     $zipUrl = if ($hasZip) { "$rawBase/$(Split-Path -Leaf $zipFile)" } else { $null }
 
@@ -88,7 +104,11 @@ A fast, lightweight native Windows system-tray screenshot and annotation tool st
 "@.TrimEnd()
 
     if ($readme -match '(?ms)^## AtlasImage \(Windows\).*?(?=^## |\z)') {
-        $readme = [regex]::Replace($readme, '(?ms)^## AtlasImage \(Windows\).*?(?=^## |\z)', $newSection + "`n")
+        # Keep the blank line before the following section so other apps' sections stay intact
+        $readme = [regex]::Replace($readme, '(?ms)^## AtlasImage \(Windows\).*?(?=^## |\z)', {
+            param($m)
+            if ($m.Index + $m.Length -lt $readme.Length) { $newSection + "`n`n" } else { $newSection + "`n" }
+        })
     } else {
         $readme = $readme.TrimEnd() + "`n`n" + $newSection + "`n"
     }
@@ -102,12 +122,13 @@ A fast, lightweight native Windows system-tray screenshot and annotation tool st
 
     git -C $workDir config user.name "Gary Howe"
     git -C $workDir config user.email "dogbew@gmail.com"
-    git -C $workDir add .
-    git -C $workDir commit -m "Sync AtlasSuite: AtlasImage (Windows) $Version in release/win"
+    git -C $workDir add -A
+    git -C $workDir commit -m "Sync AtlasSuite: AtlasImage (Windows) $Version in releases/windows/atlasimage"
+    if ($LASTEXITCODE -ne 0) { throw "git commit in AtlasSuite failed" }
     $env:GIT_TERMINAL_PROMPT = "0"
     git -C $workDir push origin main
     if ($LASTEXITCODE -ne 0) { throw "git push to AtlasSuite failed" }
-    Write-Output "Successfully synced AtlasImage (Windows) $Version to AtlasSuite/release/win"
+    Write-Output "Successfully synced AtlasImage (Windows) $Version to AtlasSuite/releases/windows/atlasimage"
 }
 finally {
     if (-not $DryRun -and (Test-Path $workDir)) {
