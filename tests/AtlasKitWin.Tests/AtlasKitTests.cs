@@ -341,6 +341,45 @@ public sealed class AtlasKitTests
         Assert.Equal(0.60, dot.Opacity, 3);
     }
 
+    [Fact]
+    public void Controls_StatusTimeLabel_FollowsElapsedStatusAndTheme()
+    {
+        var label = new StatusTimeLabel(AtlasStatus.Working, TimeSpan.FromSeconds(65), forceDark: true);
+        Assert.Equal("1:05", label.Text);
+        label.Elapsed = TimeSpan.FromSeconds(3900);
+        Assert.Equal("1h 05m", label.Text);
+
+        Assert.Equal(AtlasStatusPalette.ColorFor(AtlasStatus.Working, true).ToAvaloniaColor(), Assert.IsAssignableFrom<ISolidColorBrush>(label.Foreground).Color);
+        label.Status = AtlasStatus.Blocked;
+        Assert.Equal(AtlasDesignTokens.StateBlocked.Dark.ToAvaloniaColor(), Assert.IsAssignableFrom<ISolidColorBrush>(label.Foreground).Color);
+        label.ApplyTheme(false);
+        Assert.Equal(AtlasDesignTokens.StateBlocked.Light.ToAvaloniaColor(), Assert.IsAssignableFrom<ISolidColorBrush>(label.Foreground).Color);
+    }
+
+    [Fact]
+    public void Controls_StatusCapsule_UpdateAndApplyTheme()
+    {
+        var capsule = new StatusCapsule(0, 0, forceDark: true);
+        var row = Assert.IsType<StackPanel>(capsule.Child);
+        var dot = Assert.IsType<StatusDot>(row.Children[0]);
+        var text = Assert.IsType<TextBlock>(row.Children[1]);
+
+        capsule.Update(0, 0);
+        Assert.False(capsule.IsVisible);
+        capsule.Update(2, 0);
+        Assert.True(capsule.IsVisible);
+        Assert.Equal(AtlasStatus.Blocked, dot.Status);
+        Assert.Equal("2 blocked", text.Text);
+
+        Assert.Equal(AtlasDesignTokens.Control.Dark.ToAvaloniaColor(), Assert.IsAssignableFrom<ISolidColorBrush>(capsule.Background).Color);
+        Assert.Equal(AtlasDesignTokens.Border.Dark.ToAvaloniaColor(), Assert.IsAssignableFrom<ISolidColorBrush>(capsule.BorderBrush).Color);
+        Assert.Equal(AtlasDesignTokens.Ink.Dark.ToAvaloniaColor(), Assert.IsAssignableFrom<ISolidColorBrush>(text.Foreground).Color);
+        capsule.ApplyTheme(false);
+        Assert.Equal(AtlasDesignTokens.Control.Light.ToAvaloniaColor(), Assert.IsAssignableFrom<ISolidColorBrush>(capsule.Background).Color);
+        Assert.Equal(AtlasDesignTokens.Border.Light.ToAvaloniaColor(), Assert.IsAssignableFrom<ISolidColorBrush>(capsule.BorderBrush).Color);
+        Assert.Equal(AtlasDesignTokens.Ink.Light.ToAvaloniaColor(), Assert.IsAssignableFrom<ISolidColorBrush>(text.Foreground).Color);
+    }
+
     private sealed class FakeFetcher(byte[] data, int status) : IUpdateFetcher
     {
         public Task<(byte[] Data, int StatusCode)> FetchAsync(Uri url, CancellationToken ct = default) =>
