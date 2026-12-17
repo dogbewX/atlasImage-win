@@ -1,7 +1,10 @@
 using System.Reflection;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
 using Avalonia.Threading;
@@ -138,6 +141,11 @@ public sealed class EditorWindowTests
     private static Button PromptButton(Window prompt, string text) =>
         Descendants<Button>(prompt).Single(b => ContentText(b.Content) == text);
 
+    private static T PrivateField<T>(object target, string name) where T : class =>
+        (target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)
+         ?? throw new InvalidOperationException($"{target.GetType().Name}.{name} not found")).GetValue(target) as T
+        ?? throw new InvalidOperationException($"{target.GetType().Name}.{name} is not a {typeof(T).Name}");
+
     // ---------------------------------------------------------------- A. unsaved-changes prompt
 
     private static Window? PromptOf(Window w) =>
@@ -254,6 +262,63 @@ public sealed class EditorWindowTests
             Assert.True(PumpUntil(() => h.ClosedCount == 1), "Save on a titled document should save then close");
             Assert.True(File.Exists(path));
             Assert.False(h.State.IsDirty);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { /* best effort */ }
+        }
+    }
+
+    // ---------------------------------------------------------------- A2. close with an active inline Text session
+
+    private static (EditorCanvasControl Canvas, TextBox Editor) BeginInlineText(Harness h, string text)
+    {
+        var canvas = PrivateField<EditorCanvasControl>(h.Window, "_canvas");
+        var begin = typeof(EditorCanvasControl).GetMethod("BeginNewText", BindingFlags.Instance | BindingFlags.NonPublic)
+                    ?? throw new InvalidOperationException("EditorCanvasControl.BeginNewText not found");
+        begin.Invoke(canvas, [new PointD(20, 20)]);
+        var editor = PrivateField<TextBox>(canvas, "_inlineEditor");
+        editor.Text = text;
+        Pump();
+        Assert.True(canvas.IsEditingText);
+        Assert.True(h.State.IsDirty);
+        return (canvas, editor);
+    }
+
+    [AvaloniaFact]
+    public void Close_ActiveInlineText_DontSave_ClosesWithoutException()
+    {
+        var h = new Harness();
+        BeginInlineText(h, "draft text");
+
+        h.Window.Close();
+        Assert.True(PumpUntil(() => Prompt(h.Window) is not null), "unsaved-changes prompt did not appear");
+        ClickButton(PromptButton(Prompt(h.Window)!, "Don't Save"));
+
+        Assert.True(PumpUntil(() => h.ClosedCount == 1), "Don't Save should close the window");
+        Pump();
+        Assert.Equal(1, h.ClosedCount);
+    }
+
+    [AvaloniaFact]
+    public void Close_ActiveInlineText_Save_CommitsTextIntoDocument()
+    {
+        const string typed = "Hello inline text";
+        var dir = Path.Combine(Path.GetTempPath(), "AtlasEditorWindow_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, "capture.png");
+        try
+        {
+            var h = new Harness(400, 300, path);
+            BeginInlineText(h, typed);
+
+            h.Window.Close();
+            Assert.True(PumpUntil(() => Prompt(h.Window) is not null), "unsaved-changes prompt did not appear");
+            ClickButton(PromptButton(Prompt(h.Window)!, "Save"));
+
+            Assert.True(PumpUntil(() => h.ClosedCount == 1), "Save on a titled document should save then close");
+            Assert.Contains(h.State.Document.Items, i => i.Kind == AnnotationKind.Text && i.Text == typed);
+            Assert.True(File.Exists(path));
         }
         finally
         {
@@ -463,6 +528,42 @@ public sealed class EditorWindowTests
         Assert.True(HasCheck(items.Single(i => HeaderText(i.Header) == "Star")));
         Assert.Equal(1, items.Count(HasCheck));
         h.Window.Close();
+    }
+
+    // ---------------------------------------------------------------- F. rulers
+
+    [AvaloniaFact]
+    public void Rulers_ToggleWhileMovingAndScrolling_DoesNotThrow()
+    {
+        var original = SessionViewPrefs.ShowRulers;
+        try
+        {
+            var h = new Harness(3000, 2000);
+            Pump(6);
+            h.State.SetZoom(1);
+            Pump(6);
+            var scroll = PrivateField<ScrollViewer>(h.Window, "_scrollViewer");
+
+            for (int i = 0; i < 8; i++)
+            {
+                var before = SessionViewPrefs.ShowRulers;
+                h.Window.KeyPress(Key.R, RawInputModifiers.Control | RawInputModifiers.Alt, PhysicalKey.None, null);
+                Assert.Equal(!before, SessionViewPrefs.ShowRulers);
+
+                h.Window.MouseMove(new Point(200 + i * 40, 150 + i * 25));
+                scroll.Offset = new Vector(i * 120, i * 80);
+                Pump();
+                h.Window.MouseMove(new Point(300 + i * 30, 250 + i * 20));
+                scroll.Offset = new Vector(i * 60, i * 160);
+                Pump();
+            }
+            h.Window.Close();
+            Pump();
+        }
+        finally
+        {
+            SessionViewPrefs.ShowRulers = original;
+        }
     }
 
     // ---------------------------------------------------------------- G. status-bar zoom menu
