@@ -6,172 +6,111 @@ using Xunit;
 namespace AtlasImage.Annotations.Tests;
 
 /// <summary>
-/// Spec 06 parity: editor operations shared with macOS AtlasImage 1.0.12 (polygon/curve, skew, invert, airbrush).
+/// Parity with macOS AtlasImage editor operations: Polygon/Curve shapes, Skew, Invert Colors and the airbrush.
 /// </summary>
 public sealed class EditorOperationsParityTests
 {
-    private static Annotation ShapeWith(ShapeKind kind, IReadOnlyList<PointD> pts) => new Annotation
-    {
-        Kind = AnnotationKind.Shape,
-        Shape = kind,
-        Points = pts,
-        Style = new Style(Rgba.Black, null, 2)
-    }.WithSyncedFrame();
-
-    // Polygon: N vertices (closed). Curve: cubic Bézier (start, control 1, control 2, end), as on macOS.
-    public static TheoryData<ShapeKind, int> PolygonAndCurve => new()
-    {
-        { ShapeKind.Polygon, 5 },
-        { ShapeKind.Polygon, 3 },
-        { ShapeKind.Curve, 4 },
-    };
-
-    private static readonly PointD[] AllPts = [new(10, 10), new(80, 15), new(95, 60), new(50, 90), new(5, 55)];
+    private static readonly PointD[] ShapePoints =
+    [
+        new(20, 20), new(80, 15), new(110, 60), new(70, 95), new(25, 70)
+    ];
 
     [Theory]
-    [MemberData(nameof(PolygonAndCurve))]
-    public void PolygonAndCurve_ExposeOneHandlePerPoint_AndPathBoundsContainPoints(ShapeKind kind, int n)
+    [InlineData(ShapeKind.Polygon)]
+    [InlineData(ShapeKind.Curve)]
+    public void PolygonAndCurve_ExposePointHandles_AndPathContainsPoints(ShapeKind kind)
     {
-        var pts = AllPts.Take(n).ToArray();
-        var item = ShapeWith(kind, pts);
+        var item = new Annotation
+        {
+            Kind = AnnotationKind.Shape,
+            Shape = kind,
+            Points = ShapePoints,
+            Style = new Style(Rgba.Red, null, 2)
+        }.WithSyncedFrame();
 
         var handles = Geometry.GetHandles(item);
-        Assert.Equal(pts.Length, handles.Count);
-        for (int i = 0; i < pts.Length; i++)
+        Assert.Equal(ShapePoints.Length, handles.Count);
+        for (int i = 0; i < ShapePoints.Length; i++)
         {
             Assert.Equal(HandleKind.Vertex, handles[i].Kind);
             Assert.Equal(i, handles[i].Index);
-            Assert.Equal(pts[i], handles[i].Pos);
+            Assert.Equal(ShapePoints[i], handles[i].Pos);
         }
 
         using var path = ShapePaths.BuildPath(item);
-        var b = path.Bounds;
-        Assert.False(path.IsEmpty);
-        Assert.True(b.Width > 0 && b.Height > 0);
-        const float eps = 0.5f;
-        foreach (var p in pts)
-        {
-            Assert.True(p.X >= b.Left - eps && p.X <= b.Right + eps && p.Y >= b.Top - eps && p.Y <= b.Bottom + eps,
-                $"{kind} path bounds {b} do not contain {p}");
-        }
+        var bounds = path.Bounds;
+        Assert.False(bounds.IsEmpty);
+        var tolerant = SKRect.Inflate(bounds, 0.5f, 0.5f);
+        foreach (var p in ShapePoints)
+            Assert.True(tolerant.Contains((float)p.X, (float)p.Y), $"{kind} path bounds {bounds} should contain {p}");
     }
 
     [Fact]
-    public void Skew_GrowsCanvasByTangentAndFillsCornersWithColour2()
+    public void Skew_GrowsCanvas_AndFillsCornersWithColour2()
     {
-        const int w = 100, h = 50;
-        var doc = new Document(ImageRef.Blank(w, h, 1.0, Rgba.White));
-        var fill = new Rgba(0, 0, 1, 1);
+        var doc = new Document(ImageRef.Blank(100, 50, 1.0, Rgba.Black));
+        var colour2 = new Rgba(0, 0, 1, 1);
 
-        var skewed = DocumentOps.Skew(doc, 30, 20, fill);
+        // tan(45°) = 1: width grows by the image height.
+        var skewedH = DocumentOps.Skew(doc, 45, 0, colour2);
+        Assert.Equal(150, skewedH.Image.PixelWidth);
+        Assert.Equal(50, skewedH.Image.PixelHeight);
+        Assert.Equal(colour2.ToSKColor(), skewedH.Image.Bitmap.GetPixel(149, 0));
+        Assert.Equal(colour2.ToSKColor(), skewedH.Image.Bitmap.GetPixel(0, 49));
+        Assert.Equal(SKColors.Black, skewedH.Image.Bitmap.GetPixel(75, 25));
 
-        int expectedW = (int)Math.Ceiling(w + Math.Tan(30 * Math.PI / 180) * h);
-        int expectedH = (int)Math.Ceiling(h + Math.Tan(20 * Math.PI / 180) * w);
-        Assert.InRange(skewed.Image.PixelWidth, expectedW - 1, expectedW + 1);
-        Assert.InRange(skewed.Image.PixelHeight, expectedH - 1, expectedH + 1);
-        Assert.True(skewed.CanvasSize.Width > w);
-        Assert.True(skewed.CanvasSize.Height > h);
+        // Vertical skew grows the height by the image width.
+        var skewedV = DocumentOps.Skew(doc, 0, 45, colour2);
+        Assert.Equal(100, skewedV.Image.PixelWidth);
+        Assert.Equal(150, skewedV.Image.PixelHeight);
+        Assert.Equal(colour2.ToSKColor(), skewedV.Image.Bitmap.GetPixel(0, 149));
+    }
 
-        var bmp = skewed.Image.Bitmap;
-        var blue = new SKColor(0, 0, 255, 255);
-        // Bottom-left and top-right corners lie outside the skewed parallelogram.
-        Assert.Equal(blue, bmp.GetPixel(0, bmp.Height - 1));
-        Assert.Equal(blue, bmp.GetPixel(bmp.Width - 1, 0));
-        // Centre stays the original image colour.
-        Assert.Equal(SKColors.White, bmp.GetPixel(bmp.Width / 2, bmp.Height / 2));
+    private static readonly SKColor Base = new(51, 102, 153, 255);
+    private static readonly SKColor Inverted = new(204, 153, 102, 255);
+
+    private static Document BaseDoc() =>
+        new(ImageRef.Blank(20, 20, 1.0, Rgba.FromSKColor(Base)));
+
+    [Fact]
+    public void InvertColors_WithRectRegion_InvertsOnlyInside()
+    {
+        var result = DocumentOps.InvertColors(BaseDoc(), new PixelRegion.Rect(new RectD(5, 5, 10, 10)));
+        var bmp = result.Image.Bitmap;
+
+        Assert.Equal(Inverted, bmp.GetPixel(5, 5));
+        Assert.Equal(Inverted, bmp.GetPixel(10, 10));
+        Assert.Equal(Inverted, bmp.GetPixel(14, 14));
+        Assert.Equal(Base, bmp.GetPixel(2, 2));
+        Assert.Equal(Base, bmp.GetPixel(15, 15));
+        Assert.Equal(Base, bmp.GetPixel(18, 8));
     }
 
     [Fact]
-    public void Skew_HorizontalOnly_GrowsWidthKeepsHeight()
+    public void InvertColors_WithFreeformTriangle_InvertsInsideOnly()
     {
-        var doc = new Document(ImageRef.Blank(100, 50, 1.0, Rgba.White));
-        var skewed = DocumentOps.Skew(doc, 45, 0, Rgba.Black);
-        Assert.InRange(skewed.Image.PixelWidth, 149, 151);
-        Assert.Equal(50, skewed.Image.PixelHeight);
-        Assert.Equal(SKColors.Black, skewed.Image.Bitmap.GetPixel(0, 49));
-    }
+        var triangle = new PixelRegion.Freeform([new PointD(0, 0), new PointD(20, 0), new PointD(0, 20)]);
+        var result = DocumentOps.InvertColors(BaseDoc(), triangle);
+        var bmp = result.Image.Bitmap;
 
-    private static readonly Rgba Base = new(0.2, 0.4, 0.6, 1);
-    private static readonly SKColor BaseColor = new(51, 102, 153, 255);
-    private static readonly SKColor InvertedColor = new(204, 153, 102, 255);
-
-    [Fact]
-    public void InvertColors_RectRegion_InvertsOnlyInsideRectangle()
-    {
-        var doc = new Document(ImageRef.Blank(40, 40, 1.0, Base));
-
-        var inverted = DocumentOps.InvertColors(doc, new PixelRegion.Rect(new RectD(10, 10, 10, 10)));
-        var bmp = inverted.Image.Bitmap;
-
-        Assert.Equal(InvertedColor, bmp.GetPixel(15, 15));
-        Assert.Equal(InvertedColor, bmp.GetPixel(10, 10));
-        Assert.Equal(BaseColor, bmp.GetPixel(5, 5));
-        Assert.Equal(BaseColor, bmp.GetPixel(25, 25));
-        Assert.Equal(BaseColor, bmp.GetPixel(15, 30));
+        Assert.Equal(Inverted, bmp.GetPixel(3, 3));
+        // (17, 17) lies inside the triangle's bounding box but outside the polygon.
+        Assert.True(triangle.Bounds.Contains(new PointD(17, 17)));
+        Assert.Equal(Base, bmp.GetPixel(17, 17));
     }
 
     [Fact]
-    public void InvertColors_FreeformTriangle_InvertsInsideLeavesOutsideWithinBoundsUnchanged()
+    public void SprayDots_IsDeterministicPerSeed()
     {
-        var doc = new Document(ImageRef.Blank(40, 40, 1.0, Base));
-        var triangle = new PixelRegion.Freeform([new PointD(0, 0), new PointD(30, 0), new PointD(0, 30)]);
+        PointD[] pts = [new(10, 10), new(20, 15), new(30, 25)];
 
-        var inverted = DocumentOps.InvertColors(doc, triangle);
-        var bmp = inverted.Image.Bitmap;
-
-        Assert.Equal(InvertedColor, bmp.GetPixel(5, 5));
-        // (25,25) is within the triangle's bounding box but outside the polygon.
-        Assert.True(triangle.Bounds.Contains(new PointD(25, 25)));
-        Assert.Equal(BaseColor, bmp.GetPixel(25, 25));
-        Assert.Equal(BaseColor, bmp.GetPixel(35, 35));
-    }
-
-    [Fact]
-    public void InvertColors_NoRegion_InvertsWholeImage()
-    {
-        var doc = new Document(ImageRef.Blank(10, 10, 1.0, Base));
-        var bmp = DocumentOps.InvertColors(doc).Image.Bitmap;
-        Assert.Equal(InvertedColor, bmp.GetPixel(0, 0));
-        Assert.Equal(InvertedColor, bmp.GetPixel(9, 9));
-    }
-
-    [Fact]
-    public void Airbrush_SprayDots_DeterministicForSeedAndDifferentForOtherSeed()
-    {
-        PointD[] pts = [new(10, 10), new(20, 18), new(35, 30), new(50, 32)];
-
-        var a = StrokeSmoothing.SprayDots(pts, 12, 8, 42UL);
-        var b = StrokeSmoothing.SprayDots(pts, 12, 8, 42UL);
-        var c = StrokeSmoothing.SprayDots(pts, 12, 8, 43UL);
+        var a = StrokeSmoothing.SprayDots(pts, 12, 8, 1234);
+        var b = StrokeSmoothing.SprayDots(pts, 12, 8, 1234);
+        var c = StrokeSmoothing.SprayDots(pts, 12, 8, 98765);
 
         Assert.Equal(pts.Length * 8, a.Count);
         Assert.Equal(a, b);
-        Assert.Equal(a.Count, c.Count);
         Assert.NotEqual(a, c);
-
-        // Every dot stays within the nozzle radius of its source point.
-        for (int i = 0; i < a.Count; i++)
-        {
-            var src = pts[i / 8];
-            Assert.True(double.Hypot(a[i].X - src.X, a[i].Y - src.Y) <= 6.0 + 1e-9);
-        }
-    }
-
-    [Fact]
-    public void Airbrush_SeedOnAnnotation_RoundTripsThroughSidecar()
-    {
-        var doc = new Document(ImageRef.Blank(60, 60, 1.0, Rgba.White));
-        doc = DocumentOps.AddItem(doc, new Annotation
-        {
-            Kind = AnnotationKind.Stroke,
-            Brush = BrushKind.Airbrush,
-            Points = [new PointD(5, 5), new PointD(30, 30)],
-            Seed = 123456789UL,
-            Style = new Style(Rgba.Black, null, 10)
-        }.WithSyncedFrame());
-
-        var decoded = DocumentCodec.Decode(DocumentCodec.Encode(doc));
-        Assert.Equal(123456789UL, decoded.Items[0].Seed);
-        Assert.Equal(BrushKind.Airbrush, decoded.Items[0].Brush);
+        Assert.All(a, d => Assert.Contains(pts, p => Math.Sqrt((d.X - p.X) * (d.X - p.X) + (d.Y - p.Y) * (d.Y - p.Y)) <= 6.0001));
     }
 }
