@@ -49,6 +49,28 @@ public sealed class EditorWindow : Window
     private readonly Border _c1Swatch;
     private readonly Border _c2Swatch;
 
+    // Close prompt + fit-on-open state
+    private bool _closeConfirmed;
+    private bool _closePromptOpen;
+    private bool _initialFitDone;
+
+    // Menu items whose enabled state / checkmark follows the editor state
+    private MenuItem _undoItem = null!;
+    private MenuItem _redoItem = null!;
+    private MenuItem _cutItem = null!;
+    private MenuItem _pasteItem = null!;
+    private MenuItem _pasteNewItem = null!;
+    private MenuItem _cropItem = null!;
+    private MenuItem _transSelItem = null!;
+    private MenuItem _deleteLayerItem = null!;
+    private MenuItem _mergeDownItem = null!;
+    private MenuItem _inspectorItem = null!;
+    private MenuItem _rulersItem = null!;
+    private MenuItem _gridlinesItem = null!;
+    private MenuItem _statusBarItem = null!;
+    private readonly Dictionary<EditorTool, MenuItem> _toolMenuItems = new();
+    private readonly Dictionary<AppearanceMode, MenuItem> _appearanceItems = new();
+
     public EditorWindow(
         Document document,
         AppSettings settings,
@@ -67,7 +89,7 @@ public sealed class EditorWindow : Window
         _state = new EditorState(document, settings, sourcePath, subtitle, hasSidecarPair);
 
         ShowInTaskbar = settings.ShowInTaskbar;
-        MinWidth = 920;
+        MinWidth = 960;
         MinHeight = 600;
         Width = Math.Clamp(document.CanvasSize.Width + 360, 960, 1480);
         Height = Math.Clamp(document.CanvasSize.Height + 190, 640, 940);
@@ -145,6 +167,7 @@ public sealed class EditorWindow : Window
                 Child = _canvas
             }
         };
+        _scrollViewer.ScrollChanged += (_, _) => SyncRulers();
 
         _topRuler = new RulerControl(isHorizontal: true, _isDark) { Height = 20, IsVisible = SessionViewPrefs.ShowRulers };
         _leftRuler = new RulerControl(isHorizontal: false, _isDark) { Width = 20, IsVisible = SessionViewPrefs.ShowRulers };
@@ -176,8 +199,8 @@ public sealed class EditorWindow : Window
             if (pt is { } p)
             {
                 _cursorStatus.Text = $"{(int)Math.Round(p.X)}, {(int)Math.Round(p.Y)}";
-                _topRuler.SetMarker(p.X * _state.Zoom + 24);
-                _leftRuler.SetMarker(p.Y * _state.Zoom + 24);
+                _topRuler.SetMarker(p.X);
+                _leftRuler.SetMarker(p.Y);
             }
             else
             {
@@ -208,7 +231,62 @@ public sealed class EditorWindow : Window
             _settings.SettingChanged -= onSetting;
             _canvas.StopTimers();
         };
+        // Fit large captures once the first layout pass has sized the viewport.
+        Opened += (_, _) =>
+        {
+            if (_initialFitDone) return;
+            _initialFitDone = true;
+            Dispatcher.UIThread.Post(ZoomToFit, DispatcherPriority.Loaded);
+        };
         RefreshChrome();
+    }
+
+    protected override void OnClosing(WindowClosingEventArgs e)
+    {
+        bool userInitiated = e.CloseReason is not (WindowCloseReason.ApplicationShutdown or WindowCloseReason.OSShutdown);
+        if (!_closeConfirmed && _state.IsDirty && userInitiated)
+        {
+            e.Cancel = true;
+            if (!_closePromptOpen)
+            {
+                _closePromptOpen = true;
+                if (_canvas.IsEditingText) _canvas.ConfirmActiveDraft();
+                Dispatcher.UIThread.Post(async () => await PromptSaveBeforeCloseAsync());
+            }
+        }
+        base.OnClosing(e);
+    }
+
+    private async Task PromptSaveBeforeCloseAsync()
+    {
+        try
+        {
+            var choice = await EditorDialogs.ShowUnsavedChangesPromptAsync(this);
+            switch (choice)
+            {
+                case UnsavedChangesChoice.Save:
+                    await SaveAsync(saveAs: false);
+                    if (!_state.IsDirty)
+                    {
+                        _closeConfirmed = true;
+                        Close();
+                    }
+                    break;
+                case UnsavedChangesChoice.DontSave:
+                    _canvas.DiscardActiveInlineEditOnClose();
+                    _closeConfirmed = true;
+                    Close();
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error("Editor", "Save-before-close failed", ex);
+        }
+        finally
+        {
+            _closePromptOpen = false;
+        }
     }
 
     public void ShowUpdateBanner(string version, Action onDownload)
@@ -257,7 +335,8 @@ public sealed class EditorWindow : Window
         var recent = new MenuItem { Header = "Open Recent" };
         recent.SubmenuOpened += (_, _) => PopulateRecentMenu(recent);
         file.Items.Add(recent);
-        file.Items.Add(MItem("Paste as New Image", "Ctrl+Alt+V", () => _launcher.OpenFromClipboard()));
+        _pasteNewItem = MItem("Paste as New Image", "Ctrl+Alt+V", () => _launcher.OpenFromClipboard());
+        file.Items.Add(_pasteNewItem);
         file.Items.Add(new Separator());
         file.Items.Add(MItem("Save", "Ctrl+S", async () => await SaveAsync(saveAs: false)));
         file.Items.Add(MItem("Save As…", "Ctrl+Shift+S", async () => await SaveAsync(saveAs: true)));
@@ -276,12 +355,16 @@ public sealed class EditorWindow : Window
 
         // Edit
         var edit = new MenuItem { Header = "_Edit" };
-        edit.Items.Add(MItem("Undo", "Ctrl+Z", () => _state.Undo()));
-        edit.Items.Add(MItem("Redo", "Ctrl+Shift+Z", () => _state.Redo()));
+        _undoItem = MItem("Undo", "Ctrl+Z", () => _state.Undo());
+        edit.Items.Add(_undoItem);
+        _redoItem = MItem("Redo", "Ctrl+Shift+Z", () => _state.Redo());
+        edit.Items.Add(_redoItem);
         edit.Items.Add(new Separator());
-        edit.Items.Add(MItem("Cut", "Ctrl+X", () => _state.CutPixelSelection()));
+        _cutItem = MItem("Cut", "Ctrl+X", () => _state.CutPixelSelection());
+        edit.Items.Add(_cutItem);
         edit.Items.Add(MItem("Copy", "Ctrl+C", () => _state.CopyToClipboard()));
-        edit.Items.Add(MItem("Paste", "Ctrl+V", async () => await PasteIntoCanvasAsync()));
+        _pasteItem = MItem("Paste", "Ctrl+V", async () => await PasteIntoCanvasAsync());
+        edit.Items.Add(_pasteItem);
         edit.Items.Add(MItem("Delete", "Del", () => _state.DeleteSelectedOrPixelSelection()));
         edit.Items.Add(MItem("Duplicate", "Ctrl+D", () => _state.DuplicateSelection()));
         edit.Items.Add(new Separator());
@@ -295,7 +378,8 @@ public sealed class EditorWindow : Window
 
         // Image
         var img = new MenuItem { Header = "_Image" };
-        img.Items.Add(MItem("Crop to Selection", "Ctrl+Shift+X", () => _state.CropToSelection()));
+        _cropItem = MItem("Crop to Selection", "Ctrl+Shift+X", () => _state.CropToSelection());
+        img.Items.Add(_cropItem);
         img.Items.Add(MItem("Resize…", "", async () => await ResizeAsync()));
         img.Items.Add(MItem("Expand Canvas…", "", async () => await ExpandCanvasAsync()));
         img.Items.Add(new Separator());
@@ -308,16 +392,18 @@ public sealed class EditorWindow : Window
         img.Items.Add(MItem("Skew…", "", async () => await SkewAsync()));
         img.Items.Add(MItem("Invert Colors", "Ctrl+Shift+I", async () => await InvertColorsAsync()));
         img.Items.Add(new Separator());
-        var transSel = new MenuItem { Header = "Transparent Selection" };
-        transSel.Click += (_, _) => { _state.TransparentSelection = !_state.TransparentSelection; transSel.Icon = _state.TransparentSelection ? new TextBlock { Text = "✓" } : null; };
-        img.Items.Add(transSel);
+        _transSelItem = new MenuItem { Header = "Transparent Selection" };
+        _transSelItem.Click += (_, _) => { _state.TransparentSelection = !_state.TransparentSelection; RefreshMenuState(); };
+        img.Items.Add(_transSelItem);
 
         // Layer
         var layer = new MenuItem { Header = "_Layer" };
         layer.Items.Add(MItem("New Layer", "Ctrl+Shift+N", () => _state.Commit(DocumentOps.AddLayer(_state.Document))));
-        layer.Items.Add(MItem("Delete Layer", "", () => _state.Commit(DocumentOps.DeleteLayer(_state.Document, _state.Document.ActiveLayerId))));
+        _deleteLayerItem = MItem("Delete Layer", "", () => _state.Commit(DocumentOps.DeleteLayer(_state.Document, _state.Document.ActiveLayerId)));
+        layer.Items.Add(_deleteLayerItem);
         layer.Items.Add(MItem("Rename Layer…", "", PromptRenameActiveLayer));
-        layer.Items.Add(MItem("Merge Down", "Ctrl+E", () => _state.Commit(DocumentOps.MergeLayerDown(_state.Document, _state.Document.ActiveLayerId))));
+        _mergeDownItem = MItem("Merge Down", "Ctrl+E", () => _state.Commit(DocumentOps.MergeLayerDown(_state.Document, _state.Document.ActiveLayerId)));
+        layer.Items.Add(_mergeDownItem);
         layer.Items.Add(MItem("Flatten Layer", "", () => _state.Commit(DocumentOps.FlattenLayer(_state.Document, _state.Document.ActiveLayerId))));
         layer.Items.Add(MItem("Flatten All", "", () => _state.Commit(DocumentOps.FlattenAll(_state.Document))));
         layer.Items.Add(new Separator());
@@ -341,7 +427,9 @@ public sealed class EditorWindow : Window
         foreach (var t in Enum.GetValues<EditorTool>())
         {
             var tool = t;
-            tools.Items.Add(MItem(EditorToolMeta.GetTitle(tool), "", () => _state.SetTool(tool)));
+            var toolItem = MItem(EditorToolMeta.GetTitle(tool), "", () => _state.SetTool(tool));
+            _toolMenuItems[tool] = toolItem;
+            tools.Items.Add(toolItem);
         }
         tools.Items.Add(new Separator());
         tools.Items.Add(MItem("Swap Colours", "Shift+X", () => _state.SwapColors()));
@@ -354,16 +442,28 @@ public sealed class EditorWindow : Window
         view.Items.Add(MItem("Actual Size (100%)", "Ctrl+0", () => _state.SetZoom(1.0)));
         view.Items.Add(MItem("Zoom to Fit", "Ctrl+9", ZoomToFit));
         view.Items.Add(new Separator());
-        view.Items.Add(MItem("Show / Hide Inspector", "Ctrl+Alt+I", ToggleInspector));
-        view.Items.Add(MItem("Show / Hide Rulers", "Ctrl+Alt+R", ToggleRulers));
-        view.Items.Add(MItem("Show / Hide Gridlines", "Ctrl+'", ToggleGridlines));
-        view.Items.Add(MItem("Show / Hide Status Bar", "Ctrl+Alt+/", ToggleStatusBar));
+        _inspectorItem = MItem("Show / Hide Inspector", "Ctrl+Alt+I", ToggleInspector);
+        view.Items.Add(_inspectorItem);
+        _rulersItem = MItem("Show / Hide Rulers", "Ctrl+Alt+R", ToggleRulers);
+        view.Items.Add(_rulersItem);
+        _gridlinesItem = MItem("Show / Hide Gridlines", "Ctrl+'", ToggleGridlines);
+        view.Items.Add(_gridlinesItem);
+        _statusBarItem = MItem("Show / Hide Status Bar", "Ctrl+Alt+/", ToggleStatusBar);
+        view.Items.Add(_statusBarItem);
         view.Items.Add(new Separator());
         var appearanceMenu = new MenuItem { Header = "Appearance" };
-        appearanceMenu.Items.Add(MItem("System (Windows)", "", () => SetAppearance(AppearanceMode.System)));
-        appearanceMenu.Items.Add(MItem("Atlas Dark", "", () => SetAppearance(AppearanceMode.Dark)));
-        appearanceMenu.Items.Add(MItem("Atlas Light", "", () => SetAppearance(AppearanceMode.Light)));
+        foreach (var (mode, title) in new[] { (AppearanceMode.System, "System (Windows)"), (AppearanceMode.Dark, "Atlas Dark"), (AppearanceMode.Light, "Atlas Light") })
+        {
+            var m = mode;
+            var item = MItem(title, "", () => SetAppearance(m));
+            _appearanceItems[m] = item;
+            appearanceMenu.Items.Add(item);
+        }
         view.Items.Add(appearanceMenu);
+
+        // Live enabled state + checkmarks; the clipboard is only probed when a menu opens.
+        foreach (var top in new[] { file, edit, img, layer, tools, view })
+            top.SubmenuOpened += (_, _) => RefreshMenuState(checkClipboard: true);
 
         menu.Items.Add(file);
         menu.Items.Add(edit);
@@ -415,7 +515,30 @@ public sealed class EditorWindow : Window
             (EditorTool.PixelSelectFreeform, "〰"), (EditorTool.Shape, "★"), (EditorTool.Polygon, "⬠"),
             (EditorTool.Curve, "∿")
         ];
-        foreach (var (t, g) in paintTools) strip.Children.Add(MakeToolButton(t, g));
+        foreach (var (t, g) in paintTools)
+        {
+            var toolBtn = MakeToolButton(t, g);
+            strip.Children.Add(toolBtn);
+            if (t is EditorTool.Brush or EditorTool.Shape)
+            {
+                // Right-click on the tool button and the ▾ chevron open the same kind list.
+                toolBtn.ContextFlyout = BuildKindFlyout(t);
+                var chevron = new Button
+                {
+                    Content = "▾",
+                    Width = 14,
+                    Height = 28,
+                    Padding = new Thickness(0),
+                    FontSize = 10,
+                    Background = Brushes.Transparent,
+                    HorizontalContentAlignment = HorizontalAlignment.Center,
+                    VerticalContentAlignment = VerticalAlignment.Center,
+                    Flyout = BuildKindFlyout(t)
+                };
+                ToolTip.SetTip(chevron, t == EditorTool.Brush ? "Brush kind" : "Shape kind");
+                strip.Children.Add(chevron);
+            }
+        }
 
         strip.Children.Add(new Border { Width = 1, Height = 22, Margin = new Thickness(6, 0), Background = AtlasDesignTokens.Border.ForTheme(_isDark).ToBrush() });
 
@@ -456,12 +579,27 @@ public sealed class EditorWindow : Window
         zOut.Click += (_, _) => _state.ZoomOut();
         var zIn = new Button { Content = "+", Padding = new Thickness(6, 0), FontSize = 11 };
         zIn.Click += (_, _) => _state.ZoomIn();
-        var zFit = new Button { Content = "Fit", Padding = new Thickness(6, 0), FontSize = 11 };
-        zFit.Click += (_, _) => ZoomToFit();
+        var zoomMenu = new MenuFlyout();
+        foreach (var preset in EditorState.ZoomPresets)
+        {
+            var z = preset;
+            zoomMenu.Items.Add(MItem(EditorState.FormatZoomPercent(z), "", () => _state.SetZoom(z)));
+        }
+        zoomMenu.Items.Add(new Separator());
+        zoomMenu.Items.Add(MItem("Zoom to Fit", "", ZoomToFit));
+        var zoomBtn = new Button
+        {
+            Content = _zoomStatus,
+            Padding = new Thickness(6, 0),
+            MinWidth = 48,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            Background = Brushes.Transparent,
+            Flyout = zoomMenu
+        };
+        ToolTip.SetTip(zoomBtn, "Zoom presets");
         zoomControls.Children.Add(zOut);
-        zoomControls.Children.Add(_zoomStatus);
+        zoomControls.Children.Add(zoomBtn);
         zoomControls.Children.Add(zIn);
-        zoomControls.Children.Add(zFit);
         DockPanel.SetDock(zoomControls, Dock.Right);
         dock.Children.Add(zoomControls);
 
@@ -500,6 +638,38 @@ public sealed class EditorWindow : Window
         return btn;
     }
 
+    private MenuFlyout BuildKindFlyout(EditorTool tool)
+    {
+        var flyout = new MenuFlyout();
+        flyout.Opening += (_, _) =>
+        {
+            flyout.Items.Clear();
+            if (tool == EditorTool.Brush)
+            {
+                foreach (var k in EditorState.ToolbarBrushKinds)
+                {
+                    var kind = k;
+                    var mi = new MenuItem { Header = EditorToolMeta.GetBrushTitle(kind), Icon = CheckIcon(_state.ActiveBrush == kind) };
+                    mi.Click += (_, _) => _state.SetBrushKind(kind);
+                    flyout.Items.Add(mi);
+                }
+            }
+            else
+            {
+                foreach (var k in EditorState.ShapeGallery)
+                {
+                    var kind = k;
+                    var mi = new MenuItem { Header = EditorToolMeta.GetShapeTitle(kind), Icon = CheckIcon(_state.ActiveShape == kind) };
+                    mi.Click += (_, _) => _state.SetShapeKind(kind);
+                    flyout.Items.Add(mi);
+                }
+            }
+        };
+        return flyout;
+    }
+
+    private static TextBlock? CheckIcon(bool on) => on ? new TextBlock { Text = "✓" } : null;
+
     private Border MakeColorChip(bool isPrimary)
     {
         var chip = new Border
@@ -512,6 +682,13 @@ public sealed class EditorWindow : Window
             BorderThickness = new Thickness(1.5)
         };
         ToolTip.SetTip(chip, isPrimary ? "Colour 1 (Primary)" : "Colour 2 (Secondary / Background)");
+        chip.DoubleTapped += async (_, _) =>
+        {
+            var result = await EditorDialogs.ShowColorPickerAsync(this, isPrimary ? _state.Color1 : _state.Color2, targetColor2: !isPrimary);
+            if (result is not { } r) return;
+            if (r.ApplyToColor2) _state.SetColor2(r.Color);
+            else _state.SetColor1(r.Color);
+        };
         return chip;
     }
 
@@ -538,7 +715,7 @@ public sealed class EditorWindow : Window
         _c2Swatch.Background = _state.Color2.A <= 0.001 ? Brushes.Transparent : ToBrush(_state.Color2);
 
         _sizeStatus.Text = $"{_state.Document.Image.PixelWidth} × {_state.Document.Image.PixelHeight} px";
-        _zoomStatus.Text = $"{Math.Round(_state.Zoom * 100)}%";
+        _zoomStatus.Text = EditorState.FormatZoomPercent(_state.Zoom);
         _selStatus.Text = _state.PixelSelection is { } px
             ? $"Selection: {(int)Math.Round(px.Bounds.Width)} × {(int)Math.Round(px.Bounds.Height)}"
             : (_state.SelectedIds.Count > 0 ? $"{_state.SelectedIds.Count} object(s)" : "");
@@ -550,6 +727,46 @@ public sealed class EditorWindow : Window
 
         _topRuler.SetScale(_state.Zoom);
         _leftRuler.SetScale(_state.Zoom);
+        SyncRulers();
+        RefreshMenuState();
+    }
+
+    /// <summary>Pushes scroll offset, centering offset and canvas size to both rulers.</summary>
+    private void SyncRulers()
+    {
+        var offset = _scrollViewer.Offset;
+        var viewport = _scrollViewer.Viewport;
+        var extent = _scrollViewer.Extent;
+        var canvas = _state.Document.CanvasSize;
+        _topRuler.SetViewport(offset.X, Math.Max(0, (viewport.Width - extent.Width) / 2), canvas.Width);
+        _leftRuler.SetViewport(offset.Y, Math.Max(0, (viewport.Height - extent.Height) / 2), canvas.Height);
+    }
+
+    /// <summary>Syncs menu enabled state and checkmarks; the clipboard is only read when a menu opens.</summary>
+    private void RefreshMenuState(bool checkClipboard = false)
+    {
+        _undoItem.IsEnabled = _state.CanUndo;
+        _redoItem.IsEnabled = _state.CanRedo;
+        _cutItem.IsEnabled = _state.CanCutOrCrop;
+        _cropItem.IsEnabled = _state.CanCutOrCrop;
+        _deleteLayerItem.IsEnabled = _state.CanDeleteLayer;
+        _mergeDownItem.IsEnabled = _state.CanMergeDown;
+        if (checkClipboard)
+        {
+            var hasImage = Win32Clipboard.HasImage();
+            _pasteItem.IsEnabled = hasImage;
+            _pasteNewItem.IsEnabled = hasImage;
+        }
+
+        foreach (var (tool, item) in _toolMenuItems)
+            item.Icon = CheckIcon(tool == _state.ActiveTool);
+        _transSelItem.Icon = CheckIcon(_state.TransparentSelection);
+        _inspectorItem.Icon = CheckIcon(SessionViewPrefs.ShowInspector);
+        _rulersItem.Icon = CheckIcon(SessionViewPrefs.ShowRulers);
+        _gridlinesItem.Icon = CheckIcon(SessionViewPrefs.ShowGridlines);
+        _statusBarItem.Icon = CheckIcon(SessionViewPrefs.ShowStatusBar);
+        foreach (var (mode, item) in _appearanceItems)
+            item.Icon = CheckIcon(mode == _settings.Appearance);
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
@@ -759,7 +976,7 @@ public sealed class EditorWindow : Window
             AllowMultiple = true,
             FileTypeFilter =
             [
-                new FilePickerFileType("Images") { Patterns = ["*.png", "*.jpg", "*.jpeg", "*.bmp", "*.gif", "*.tif", "*.tiff", "*.webp"] }
+                new FilePickerFileType("Images") { Patterns = ["*.png", "*.jpg", "*.jpeg", "*.bmp", "*.gif", "*.tif", "*.tiff", "*.webp", "*.heic"] }
             ]
         });
         foreach (var f in files)
@@ -797,6 +1014,7 @@ public sealed class EditorWindow : Window
     {
         _settings.Appearance = mode;
         AtlasTheme.SetAppearance(mode switch { AppearanceMode.Dark => true, AppearanceMode.Light => false, _ => null });
+        RefreshMenuState();
     }
 
     private void PromptRenameActiveLayer()
@@ -960,6 +1178,7 @@ public sealed class EditorWindow : Window
     {
         SessionViewPrefs.ShowInspector = !SessionViewPrefs.ShowInspector;
         _inspector.IsVisible = SessionViewPrefs.ShowInspector;
+        RefreshMenuState();
     }
 
     private void ToggleRulers()
@@ -968,6 +1187,8 @@ public sealed class EditorWindow : Window
         _topRuler.IsVisible = SessionViewPrefs.ShowRulers;
         _leftRuler.IsVisible = SessionViewPrefs.ShowRulers;
         _rulerCorner.IsVisible = SessionViewPrefs.ShowRulers;
+        SyncRulers();
+        RefreshMenuState();
     }
 
     private void ToggleGridlines()
@@ -980,14 +1201,14 @@ public sealed class EditorWindow : Window
     {
         SessionViewPrefs.ShowStatusBar = !SessionViewPrefs.ShowStatusBar;
         _statusBar.IsVisible = SessionViewPrefs.ShowStatusBar;
+        RefreshMenuState();
     }
 
     private void ZoomToFit()
     {
         var vw = Math.Max(100, _scrollViewer.Bounds.Width - 64);
         var vh = Math.Max(100, _scrollViewer.Bounds.Height - 64);
-        var fit = Math.Min(vw / Math.Max(1, _state.Document.CanvasSize.Width), vh / Math.Max(1, _state.Document.CanvasSize.Height));
-        _state.SetZoom(Math.Min(fit, 1.0));
+        _state.SetZoom(EditorState.ComputeFitZoom(_state.Document.CanvasSize, new SizeD(vw, vh)));
     }
 
     private static MenuItem MItem(string header, string gestureText, Action onClick)
@@ -1018,37 +1239,120 @@ public sealed class EditorWindow : Window
         (byte)Math.Round(c.A * 255), (byte)Math.Round(c.R * 255), (byte)Math.Round(c.G * 255), (byte)Math.Round(c.B * 255)));
 }
 
+/// <summary>
+/// Scroll-synced pixel ruler: major ticks with mono labels, minor half-step ticks and a cursor marker.
+/// All inputs are ignored while detached, hidden or non-finite so toggling rulers mid-edit never throws.
+/// </summary>
 internal sealed class RulerControl(bool isHorizontal, bool isDark) : Control
 {
+    private const double LabelSize = 9;
     private double _zoom = 1.0;
-    private double? _marker;
+    private double _scrollOffset;
+    private double _centeringOffset;
+    private double _docExtent;
+    private double? _markerDoc;
     private bool _isDark = isDark;
+    private bool _attached;
+
+    private bool CanUpdate => _attached && IsVisible;
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        _attached = true;
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        _attached = false;
+        base.OnDetachedFromVisualTree(e);
+    }
 
     public void SetDark(bool dark) { _isDark = dark; InvalidateVisual(); }
-    public void SetScale(double zoom) { _zoom = Math.Max(0.1, zoom); InvalidateVisual(); }
-    public void SetMarker(double? pos) { _marker = pos; InvalidateVisual(); }
+
+    public void SetScale(double zoom)
+    {
+        if (!double.IsFinite(zoom) || zoom <= 0) return;
+        _zoom = Math.Max(0.1, zoom);
+        InvalidateVisual();
+    }
+
+    public void SetViewport(double scrollOffset, double centeringOffset, double docExtent)
+    {
+        if (!CanUpdate || !double.IsFinite(scrollOffset) || !double.IsFinite(centeringOffset)
+            || !double.IsFinite(docExtent) || docExtent < 0)
+            return;
+        _scrollOffset = scrollOffset;
+        _centeringOffset = centeringOffset;
+        _docExtent = docExtent;
+        InvalidateVisual();
+    }
+
+    /// <summary>Sets the cursor marker from a document coordinate (null hides it).</summary>
+    public void SetMarker(double? docCoord)
+    {
+        if (!CanUpdate) return;
+        _markerDoc = docCoord is { } d && double.IsFinite(d) ? d : null;
+        InvalidateVisual();
+    }
 
     public override void Render(DrawingContext context)
     {
-        var bg = AtlasDesignTokens.Chrome.ForTheme(_isDark).ToBrush();
-        var pen = new Pen(AtlasDesignTokens.InkMuted.ForTheme(_isDark).ToBrush(), 1);
-        context.FillRectangle(bg, new Rect(0, 0, Bounds.Width, Bounds.Height));
+        if (!CanUpdate) return;
+        double w = Bounds.Width, h = Bounds.Height;
+        if (!double.IsFinite(w) || !double.IsFinite(h) || w <= 0 || h <= 0) return;
 
-        double step = _zoom >= 2 ? 25 : _zoom >= 0.5 ? 50 : 100;
-        double max = isHorizontal ? Bounds.Width : Bounds.Height;
-        for (double doc = 0; doc * _zoom + 24 < max; doc += step)
+        var bounds = new Rect(0, 0, w, h);
+        context.FillRectangle(AtlasDesignTokens.Chrome.ForTheme(_isDark).ToBrush(), bounds);
+        using var clip = context.PushClip(bounds);
+
+        var inkBrush = AtlasDesignTokens.InkMuted.ForTheme(_isDark).ToBrush();
+        var pen = new Pen(inkBrush, 1);
+        double length = isHorizontal ? w : h;
+        double thickness = isHorizontal ? h : w;
+        var typeface = new Typeface(new FontFamily(AtlasTypography.MonoFamily));
+
+        // Minor half-step ticks (5 px)
+        double step = RulerGeometry.MajorStep(_zoom);
+        double half = step / 2;
+        double firstMinor = Math.Max(0, Math.Ceiling((RulerGeometry.RulerToDoc(0, _zoom, _scrollOffset, _centeringOffset) - half) / step));
+        for (double i = firstMinor; i * step + half <= _docExtent; i++)
         {
-            double p = doc * _zoom + 24;
-            if (isHorizontal) context.DrawLine(pen, new Point(p, 10), new Point(p, 20));
-            else context.DrawLine(pen, new Point(10, p), new Point(20, p));
+            double pos = RulerGeometry.DocToRuler(i * step + half, _zoom, _scrollOffset, _centeringOffset);
+            if (pos > length) break;
+            if (pos >= 0) DrawTick(context, pen, pos, thickness, 5);
         }
 
-        if (_marker is { } m)
+        // Major ticks (10 px) with labels
+        foreach (var (doc, pos) in RulerGeometry.VisibleTicks(_zoom, _scrollOffset, _centeringOffset, _docExtent, length))
         {
-            var accentPen = new Pen(AtlasDesignTokens.Accent.ForTheme(_isDark).ToBrush(), 1.5);
-            if (isHorizontal) context.DrawLine(accentPen, new Point(m, 0), new Point(m, 20));
-            else context.DrawLine(accentPen, new Point(0, m), new Point(20, m));
+            DrawTick(context, pen, pos, thickness, 10);
+            var label = new FormattedText(
+                doc.ToString("0", System.Globalization.CultureInfo.InvariantCulture),
+                System.Globalization.CultureInfo.InvariantCulture,
+                FlowDirection.LeftToRight,
+                typeface,
+                LabelSize,
+                inkBrush);
+            context.DrawText(label, isHorizontal ? new Point(pos + 2, 0) : new Point(1, pos + 1));
         }
+
+        if (_markerDoc is { } m)
+        {
+            double markerPos = RulerGeometry.DocToRuler(m, _zoom, _scrollOffset, _centeringOffset);
+            if (RulerGeometry.IsDrawableMarker(markerPos, length))
+            {
+                var accentPen = new Pen(AtlasDesignTokens.Accent.ForTheme(_isDark).ToBrush(), 1.5);
+                if (isHorizontal) context.DrawLine(accentPen, new Point(markerPos, 0), new Point(markerPos, thickness));
+                else context.DrawLine(accentPen, new Point(0, markerPos), new Point(thickness, markerPos));
+            }
+        }
+    }
+
+    private void DrawTick(DrawingContext context, Pen pen, double pos, double thickness, double tickLength)
+    {
+        if (isHorizontal) context.DrawLine(pen, new Point(pos, thickness - tickLength), new Point(pos, thickness));
+        else context.DrawLine(pen, new Point(thickness - tickLength, pos), new Point(thickness, pos));
     }
 }
 
