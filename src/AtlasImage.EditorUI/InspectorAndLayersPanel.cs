@@ -112,7 +112,7 @@ public sealed class InspectorPanel : Border
         root.Children.Add(_recentSwatches);
 
         var customRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-        _customHexBox = new TextBox { Watermark = "#RRGGBB", Width = 92, FontSize = AtlasTypography.MetaSize, FontFamily = new FontFamily(AtlasTypography.MonoFamily) };
+        _customHexBox = new TextBox { Watermark = "#RRGGBB", Width = 84, FontSize = AtlasTypography.MetaSize, FontFamily = new FontFamily(AtlasTypography.MonoFamily) };
         var applyC1 = new Button { Content = "C1", FontSize = AtlasTypography.MetaSize, Padding = new Thickness(6, 2) };
         applyC1.Click += (_, _) => { if (!string.IsNullOrWhiteSpace(_customHexBox.Text)) _state.SetColor1(Rgba.FromHex(_customHexBox.Text)); };
         var applyC2 = new Button { Content = "C2", FontSize = AtlasTypography.MetaSize, Padding = new Thickness(6, 2) };
@@ -122,7 +122,18 @@ public sealed class InspectorPanel : Border
         customRow.Children.Add(_customHexBox);
         customRow.Children.Add(applyC1);
         customRow.Children.Add(applyC2);
+        var pickerBtn = new Button { Content = "…", FontSize = AtlasTypography.MetaSize, Padding = new Thickness(6, 2) };
+        ToolTip.SetTip(pickerBtn, "Colour picker…");
+        pickerBtn.Click += async (_, _) =>
+        {
+            if (TopLevel.GetTopLevel(this) is not Window owner) return;
+            var result = await EditorDialogs.ShowColorPickerAsync(owner, _state.Color1, targetColor2: false);
+            if (result is not { } r) return;
+            if (r.ApplyToColor2) _state.SetColor2(r.Color);
+            else _state.SetColor1(r.Color);
+        };
         customRow.Children.Add(clearC2);
+        customRow.Children.Add(pickerBtn);
         root.Children.Add(customRow);
 
         Child = new ScrollViewer { Content = root };
