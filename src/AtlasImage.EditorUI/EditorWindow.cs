@@ -586,7 +586,7 @@ public sealed class EditorWindow : Window
             zoomMenu.Items.Add(MItem(EditorState.FormatZoomPercent(z), "", () => _state.SetZoom(z)));
         }
         zoomMenu.Items.Add(new Separator());
-        zoomMenu.Items.Add(MItem("Zoom to Fit", "Ctrl+9", ZoomToFit));
+        zoomMenu.Items.Add(MItem("Zoom to Fit", "", ZoomToFit));
         var zoomBtn = new Button
         {
             Content = _zoomStatus,

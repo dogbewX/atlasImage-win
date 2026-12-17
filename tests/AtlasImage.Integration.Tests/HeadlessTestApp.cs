@@ -11,6 +11,10 @@ namespace AtlasImage.Integration.Tests;
 /// </summary>
 public sealed class HeadlessTestApp : Application
 {
+    // Same base theme as the real app, so windows get templates (visual tree, overlay layer)
+    // and flyouts/popups can open headless.
+    public override void Initialize() => Styles.Add(new Avalonia.Themes.Fluent.FluentTheme());
+
     public static AppBuilder BuildAvaloniaApp() =>
         AppBuilder.Configure<HeadlessTestApp>()
             .UseHeadless(new AvaloniaHeadlessPlatformOptions());
