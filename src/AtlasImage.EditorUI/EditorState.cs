@@ -49,6 +49,18 @@ public sealed class EditorState
     public IReadOnlyList<Rgba> RecentColors => _recentColors;
     public bool CanUndo => _undoStack.Count > 0;
     public bool CanRedo => _redoStack.Count > 0;
+    public bool CanCutOrCrop => PixelSelection is not null;
+    public bool CanDeleteLayer => Document.Layers.Count > 1;
+    public bool CanMergeDown
+    {
+        get
+        {
+            var layers = Document.Layers;
+            for (int i = 0; i < layers.Count; i++)
+                if (layers[i].Id == Document.ActiveLayerId) return i > 0;
+            return false;
+        }
+    }
 
     public event Action? StateChanged;
 
@@ -89,15 +101,37 @@ public sealed class EditorState
         }
     }
 
+    /// <summary>The 8-shape gallery cycled by S and listed in the toolbar Shapes dropdown.</summary>
+    public static IReadOnlyList<ShapeKind> ShapeGallery { get; } =
+    [
+        ShapeKind.RoundedRect, ShapeKind.Triangle, ShapeKind.RightTriangle,
+        ShapeKind.Diamond, ShapeKind.Pentagon, ShapeKind.Hexagon, ShapeKind.Star, ShapeKind.Callout
+    ];
+
+    /// <summary>Brush kinds listed in the toolbar Brush dropdown.</summary>
+    public static IReadOnlyList<BrushKind> ToolbarBrushKinds { get; } =
+        [BrushKind.Brush, BrushKind.Marker, BrushKind.Calligraphy, BrushKind.Airbrush];
+
     public void CycleShapeKind()
     {
-        ShapeKind[] gallery =
-        [
-            ShapeKind.RoundedRect, ShapeKind.Triangle, ShapeKind.RightTriangle,
-            ShapeKind.Diamond, ShapeKind.Pentagon, ShapeKind.Hexagon, ShapeKind.Star, ShapeKind.Callout
-        ];
-        int idx = Array.IndexOf(gallery, ActiveShape);
-        ActiveShape = gallery[(idx + 1) % gallery.Length];
+        int idx = -1;
+        for (int i = 0; i < ShapeGallery.Count; i++)
+            if (ShapeGallery[i] == ActiveShape) { idx = i; break; }
+        ActiveShape = ShapeGallery[(idx + 1) % ShapeGallery.Count];
+        SetTool(EditorTool.Shape);
+        StateChanged?.Invoke();
+    }
+
+    public void SetBrushKind(BrushKind kind)
+    {
+        ActiveBrush = kind;
+        SetTool(EditorTool.Brush);
+        StateChanged?.Invoke();
+    }
+
+    public void SetShapeKind(ShapeKind kind)
+    {
+        ActiveShape = kind;
         SetTool(EditorTool.Shape);
         StateChanged?.Invoke();
     }
@@ -483,6 +517,22 @@ public sealed class EditorState
     }
 
     public void ZoomIn() => SetZoom(Zoom * 1.25);
+
+    /// <summary>Status-bar zoom preset menu values.</summary>
+    public static IReadOnlyList<double> ZoomPresets { get; } = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 4.0, 8.0];
+
+    public static string FormatZoomPercent(double zoom) => $"{Math.Round(zoom * 100)}%";
+
+    /// <summary>Zoom that fits the canvas inside the viewport, never above 100 %; 1.0 for degenerate sizes.</summary>
+    public static double ComputeFitZoom(SizeD canvasSize, SizeD viewportSize)
+    {
+        double w = canvasSize.Width, h = canvasSize.Height, vw = viewportSize.Width, vh = viewportSize.Height;
+        if (!IsPositiveFinite(w) || !IsPositiveFinite(h) || !IsPositiveFinite(vw) || !IsPositiveFinite(vh))
+            return 1.0;
+        return Math.Min(1.0, Math.Min(vw / w, vh / h));
+    }
+
+    private static bool IsPositiveFinite(double v) => double.IsFinite(v) && v > 0;
     public void ZoomOut() => SetZoom(Zoom / 1.25);
 
     private void ApplyToSelection(Func<Annotation, Annotation> mutator, bool recordUndo = true)
