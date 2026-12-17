@@ -79,11 +79,11 @@
 - **Typography Scale (Windows native fonts):**
   - `sans`: `"Segoe UI Variable Text", "Segoe UI", sans-serif`
   - `mono`: `"Cascadia Mono", "Consolas", monospace`
-  - Exact sizes & weights: `title2` (17px Bold), `headline` (13px Bold), `body` (13px Regular), `callout` (12px Regular), `subheadline-strong` (11px SemiBold), `meta` (11px Regular), `meta-strong` (11px SemiBold), `section-label` (10px Bold CAPS), `caption` (10px Regular), `mono-meta` (11px Mono tabular numerals), `key-badge` (10px Bold Mono).
+  - Exact sizes & weights: `title2` (17px Bold), `headline` (13px Bold), `body` (13px Regular), `callout` (12px Regular), `subheadline-strong` (11px SemiBold), `meta` (11px Regular), `meta-strong` (11px SemiBold), `section-label` (10px Bold CAPS), `caption` (10px Regular), `mono-command` (12px Mono), `mono-meta` (11px Mono tabular numerals), `key-badge` (10px Bold Mono); document styles `doc-h1` (32px), `doc-h2` (24px), `doc-h3` (20px), `doc-body` (16px).
 - **Spacing, Radii, Layout & Opacity:**
   - Spacing: `2, 4, 6, 8, 10, 12, 16, 20, 24 px`
   - Radii: `xs=3, sm=4, md=6, lg=10, xl=14, pill=9999 px`
-  - Layout: `toolbar-height=44px`, `bar-height=28px`, `inspector-width=240–300px`, `sheet-width=460px`, `swatch-size=20px`, `destinationTile=92×76px`, `focus-stroke=1px`, `indicator-stroke=2px`
+  - Layout: `toolbar-height=44px`, `bar-height=28px`, `sidebar-width=220px`, `inspector-width=300px`, `editor-text-inset-x=16px`, `editor-text-inset-y=8px`, `doc-max-width=920px`, `sheet-width=460px`, `status-dot=7px`, `unread-dot=6px`, `swatch-size=20px`, `destinationTile=92×76px`, `focus-stroke=1px`, `indicator-stroke=2px`
   - Opacity: `row-selected=0.15`, `row-active=0.25`, `unknown=0.60`.
 
 ### 4.2 Reusable `AtlasKitWin` Controls
@@ -93,7 +93,10 @@ Ported directly from `dogbewX/AtlasKit`:
 - `KeyBadge` (monospaced bold `10px` badge or muted `"not set"`)
 - `CollapsibleSection` (10px bold CAPS header + chevron + persisted expanded state)
 - `UpdateBanner` (28px non-focusable top bar: `"AtlasImage X.Y.Z is available." · Download · ×`)
-- `RowHighlight` (`accent` at `0.15` selected / `0.25` active layer row)
+- `AtlasControls.RowHighlight` (`accent` at `0.15` selected / `0.25` active layer row) and `AtlasControls.FocusBorder` (`accent` stroke, constant `focus-stroke`/`indicator-stroke` thickness so focus never shifts layout)
+- `StatusDot` (7px pill in `state-*` colour; unknown at `0.60` opacity), `StatusTimeLabel` (11px mono `ElapsedFormat` time: `42s`, `1:05`, `1h 05m`), `StatusCapsule` (toolbar pill: dot + meta-strong `"2 blocked · 1 done"`)
+- `TerminalPalette` (`ansi-0..15` + surface/ink/selection) and `AtlasStatusPalette`
+- **Live theme following:** every control without an explicit `forceDark` restyles on `AtlasTheme.ThemeChanged` (`ApplyTheme(bool)`), and System mode follows Windows Dark/Light switches live via `Microsoft.Win32.SystemEvents.UserPreferenceChanged`.
 - `LicenseAgreementWindow` & `LicenseAgreementView` (Atlas Suite EULA v1 + third-party acknowledgements)
 - `AboutWindow` (app icon from `design/app-icon-1024.png`, version, GitHub link, EULA, acknowledgements)
 

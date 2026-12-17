@@ -88,8 +88,11 @@ public static class AtlasLayout
     public const double BarHeight = 28;
     public const double PaneHeaderHeight = 20;
     public const double SidebarWidth = 220;
-    public const double InspectorWidth = 276;
+    public const double EditorTextInsetX = 16;
+    public const double EditorTextInsetY = 8;
+    public const double InspectorWidth = 300;
     public const double SheetWidth = 460;
+    public const double DocMaxWidth = 920;
     public const double StatusDot = 7;
     public const double UnreadDot = 6;
     public const double SwatchSize = 20;
@@ -120,11 +123,43 @@ public static class AtlasTypography
     public const double CalloutSize = 12;
     public const double SubheadlineStrongSize = 11;
     public const double MetaSize = 11;
+    public const double MetaStrongSize = 11;
     public const double SectionLabelSize = 10;
     public const double CaptionSize = 10;
     public const double MonoCommandSize = 12;
     public const double MonoMetaSize = 11;
     public const double KeyBadgeSize = 10;
+    public const double DocH1Size = 32;
+    public const double DocH2Size = 24;
+    public const double DocH3Size = 20;
+    public const double DocBodySize = 16;
+}
+
+/// <summary>AtlasKit terminal palette: 16 ANSI colours plus surface, ink and selection for one theme.</summary>
+public sealed record TerminalPalette(IReadOnlyList<AtlasRgb> Ansi, AtlasRgb Surface, AtlasRgb Ink, AtlasRgb Selection);
+
+public enum AtlasStatus { Working, Blocked, Done, Idle, Unknown }
+
+public static class AtlasStatusPalette
+{
+    public static AtlasRgb ColorFor(AtlasStatus status, bool isDark) => (status switch
+    {
+        AtlasStatus.Working => AtlasDesignTokens.StateWorking,
+        AtlasStatus.Blocked => AtlasDesignTokens.StateBlocked,
+        AtlasStatus.Done => AtlasDesignTokens.StateDone,
+        _ => AtlasDesignTokens.StateIdle,
+    }).ForTheme(isDark);
+
+    public static double OpacityFor(AtlasStatus status) => status == AtlasStatus.Unknown ? AtlasOpacity.Unknown : 1.0;
+
+    public static string Label(AtlasStatus status) => status switch
+    {
+        AtlasStatus.Working => "working",
+        AtlasStatus.Blocked => "blocked",
+        AtlasStatus.Done => "done",
+        AtlasStatus.Idle => "idle",
+        _ => "unknown",
+    };
 }
 
 /// <summary>
@@ -180,6 +215,17 @@ public static class AtlasDesignTokens
     }
 
     public static IReadOnlyDictionary<string, ThemedRgb> AllColors => _colors.Value;
+
+    public static TerminalPalette TerminalDark => GetTerminalPalette(true);
+    public static TerminalPalette TerminalLight => GetTerminalPalette(false);
+
+    public static TerminalPalette GetTerminalPalette(bool isDark)
+    {
+        var ansi = new AtlasRgb[16];
+        for (var i = 0; i < ansi.Length; i++)
+            ansi[i] = GetColor($"ansi-{i}").ForTheme(isDark);
+        return new TerminalPalette(ansi, Surface.ForTheme(isDark), Ink.ForTheme(isDark), Selection.ForTheme(isDark));
+    }
 
     private static string LoadRawJson()
     {
