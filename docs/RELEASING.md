@@ -19,18 +19,33 @@
 Produces both `dist\AtlasImage-<version>-setup-x64.exe` (Inno Setup per-user installer with `"Open With › AtlasImage"` registration) and `dist\AtlasImage-<version>-win-x64.zip` (self-contained portable archive):
 
 ```powershell
-.\scripts\release.ps1 -Version 1.0.0 -Runtime win-x64
+.\scripts\release.ps1 -Version 1.1.0 -Runtime win-x64
 ```
 
 To build a signed release, pass `-CertPath` and `-CertPassword` (or set `ATLAS_SIGN_PFX` / `ATLAS_SIGN_PASSWORD`).
 To build with `.NET 9 NativeAOT` (requires MSVC C++ linker), add `-NativeAot`.
 
-## 3. Publish to AtlasSuite (`release/win/`)
+`dotnet publish` output is staged in `build.noindex\publish-<runtime>-<guid8>`, which is deleted when the script finishes (even on failure). Only the final installer and zip go to `dist\`. Both `build.noindex/` and `dist/` are git-ignored.
 
-Publishes the Windows installer and portable zip into `dogbewX/AtlasSuite/release/win/` and updates `versions.json` (`atlasimage-win`) and `README.md` without modifying any macOS files:
+### aiFactory step markers
+
+`release.ps1` prints aiFactory step markers on stdout, each on its own line, in this order:
+
+| Step | Markers |
+| --- | --- |
+| `tests` | `::step tests`, then `::step-skipped tests` when `AIFACTORY_SUITE_PASSED_SHA` is set and equals `git rev-parse HEAD`; otherwise it runs `scripts\check.ps1` and prints `::step-done tests` (or exits non-zero on failure) |
+| `build` | `::step build` before `dotnet publish`, `::step-done build` after it |
+| `sign` | `::step sign`, then `::step-done sign` when a certificate was used or `::step-skipped sign` when there is none |
+| `package` | `::step package` before the zip and installer, `::step-done package` after both |
+
+## 3. Publish to AtlasSuite (`releases/windows/atlasimage/`)
+
+Publishes the Windows installer and portable zip (when ≤ 95 MB) into `dogbewX/AtlasSuite/releases/windows/atlasimage/`, replacing only older `AtlasImage-*` files there, and updates the `atlasimage-win` entry of `versions.json` and the AtlasImage (Windows) row and section of `README.md`. Other apps' entries and `releases/mac/` are never touched.
+
+Legacy cleanup: older releases lived in `release/win/`. The script deletes every `AtlasImage-*` file in the legacy `release/win/` folder, then removes `release/win` and `release` if they are left empty. The deletions are committed with the new files.
 
 ```powershell
-.\scripts\sync-suite.ps1 -Version 1.0.0
+.\scripts\sync-suite.ps1 -Version 1.1.0
 ```
 
-Add `-DryRun` to stage and inspect changes locally before pushing.
+Add `-DryRun` to stage and inspect changes locally before pushing. `-DistDir` (default `<repo>\dist`), `-WorkDir` (clone target, default a temp folder) and `-SuiteRepoUrl` (also accepts a local bare repo path) let you run it against a local sandbox.
