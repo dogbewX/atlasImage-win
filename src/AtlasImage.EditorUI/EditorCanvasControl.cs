@@ -48,8 +48,8 @@ public sealed class EditorCanvasControl : Panel
     private HandleKind _activeHandle = HandleKind.None;
     private int _activeHandleIndex = -1;
     private Annotation? _handleOriginalItem;
-    private Guid? _editingItemId;
-    private bool _editingBullet;
+    private readonly InlineTextEditSession _inlineSession;
+    private bool _closingInlineEdit;
 
     public event Action<PointD?>? PointerDocumentMoved;
     public event Action<double>? ZoomWheelRequested;
@@ -74,6 +74,9 @@ public sealed class EditorCanvasControl : Panel
             HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left,
             VerticalAlignment = Avalonia.Layout.VerticalAlignment.Top
         };
+        _inlineSession = new InlineTextEditSession(state, () => _inlineEditor.Text);
+        // The session (subscribed first) commits on a tool switch; the box is torn down after the input settles.
+        state.ToolChanging += _ => { if (_inlineEditor.IsVisible) ScheduleInlineTeardown(); };
         _inlineEditor.KeyDown += OnInlineEditorKeyDown;
         _inlineEditor.LostFocus += (_, _) => CommitInlineEdit();
         Children.Add(_inlineEditor);
@@ -97,7 +100,7 @@ public sealed class EditorCanvasControl : Panel
         UpdateCanvasSize();
     }
 
-    public bool IsEditingText => _inlineEditor.IsVisible;
+    public bool IsEditingText => _inlineSession.IsActive;
 
     public void StopTimers() => _antsTimer.Stop();
 
@@ -113,7 +116,7 @@ public sealed class EditorCanvasControl : Panel
 
     public void ConfirmActiveDraft()
     {
-        if (_inlineEditor.IsVisible) { CommitInlineEdit(); return; }
+        if (_inlineSession.IsActive) { CommitInlineEdit(); return; }
 
         if (_cropDraft is { Width: >= 2, Height: >= 2 } crop)
         {
@@ -137,11 +140,9 @@ public sealed class EditorCanvasControl : Panel
 
     public void CancelActiveDraft()
     {
-        if (_inlineEditor.IsVisible)
+        if (_inlineSession.Discard())
         {
-            _inlineEditor.IsVisible = false;
-            _editingItemId = null;
-            Focus();
+            ScheduleInlineTeardown();
             return;
         }
 
@@ -202,7 +203,7 @@ public sealed class EditorCanvasControl : Panel
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
-        if (_inlineEditor.IsVisible)
+        if (_inlineSession.IsActive)
         {
             var posInBox = e.GetPosition(_inlineEditor);
             if (posInBox.X >= 0 && posInBox.Y >= 0 && posInBox.X <= _inlineEditor.Bounds.Width && posInBox.Y <= _inlineEditor.Bounds.Height)
@@ -846,8 +847,7 @@ public sealed class EditorCanvasControl : Panel
 
     private void BeginInlineEdit(Annotation item)
     {
-        _editingItemId = item.Id;
-        _editingBullet = item.Kind == AnnotationKind.Bullet;
+        _inlineSession.Begin(item.Id, item.Kind == AnnotationKind.Bullet);
         _inlineEditor.Text = item.Text ?? item.Number?.ToString() ?? string.Empty;
         _inlineEditor.FontSize = Math.Max(11, (item.TextStyle?.FontSize ?? 16) * _state.Zoom);
         _inlineEditor.Margin = new Thickness(item.Frame.Left * _state.Zoom, item.Frame.Top * _state.Zoom, 0, 0);
@@ -862,11 +862,10 @@ public sealed class EditorCanvasControl : Panel
         if (e.Key == Key.Escape)
         {
             e.Handled = true;
-            _inlineEditor.IsVisible = false;
-            _editingItemId = null;
-            Focus();
+            if (_inlineSession.Discard())
+                ScheduleInlineTeardown();
         }
-        else if (e.Key == Key.Enter && (_editingBullet || e.KeyModifiers.HasFlag(KeyModifiers.Control)))
+        else if (e.Key == Key.Enter && (_inlineSession.IsBullet || e.KeyModifiers.HasFlag(KeyModifiers.Control)))
         {
             e.Handled = true;
             CommitInlineEdit();
@@ -875,33 +874,33 @@ public sealed class EditorCanvasControl : Panel
 
     private void CommitInlineEdit()
     {
-        if (!_inlineEditor.IsVisible || _editingItemId is not { } id) return;
-        _inlineEditor.IsVisible = false;
-        var text = _inlineEditor.Text ?? string.Empty;
-        _editingItemId = null;
+        // The document mutation happens now; hiding the box and moving focus are deferred so they never
+        // run inside the TextBox's own focus / key handling (Mac Issue #1).
+        if (_inlineSession.Commit(_inlineEditor.Text))
+            ScheduleInlineTeardown();
+    }
 
-        var existing = _state.Document.Items.FirstOrDefault(i => i.Id == id);
-        if (existing is null) return;
+    private void ScheduleInlineTeardown()
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (VisualRoot is null || _closingInlineEdit) return;
+            if (_inlineSession.IsActive) return; // A new inline edit started before this ran.
+            _inlineEditor.IsVisible = false;
+            var focused = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement();
+            if (focused is null || ReferenceEquals(focused, _inlineEditor) || ReferenceEquals(focused, this))
+                Focus();
+        }, DispatcherPriority.Input);
+    }
 
-        if (_editingBullet)
-        {
-            var updated = existing with { Text = text.Trim(), Number = int.TryParse(text.Trim(), out var n) ? n : existing.Number };
-            _state.Commit(DocumentOps.UpdateItem(_state.Document, updated));
-        }
-        else if (string.IsNullOrWhiteSpace(text))
-        {
-            _state.Commit(DocumentOps.RemoveItems(_state.Document, new HashSet<Guid> { id }));
-        }
-        else
-        {
-            var ts = existing.TextStyle ?? _state.DefaultTextStyle;
-            var lines = text.Replace("\r\n", "\n").Split('\n');
-            var h = Math.Max(existing.Frame.Height, lines.Length * ts.FontSize * 1.35 + 8);
-            var w = Math.Max(existing.Frame.Width, lines.Max(l => l.Length) * ts.FontSize * 0.62 + 16);
-            var updated = existing with { Text = text, Frame = new RectD(existing.Frame.X, existing.Frame.Y, w, h) };
-            _state.Commit(DocumentOps.UpdateItem(_state.Document, updated));
-        }
-        Focus();
+    /// <summary>
+    /// Called when the editor window is closing: drops any open inline edit without touching the
+    /// document or focus, and suppresses pending deferred teardowns.
+    /// </summary>
+    public void DiscardActiveInlineEditOnClose()
+    {
+        _closingInlineEdit = true;
+        _inlineSession.Discard();
     }
 
     private static RectD MakeRect(PointD a, PointD b, bool square)
