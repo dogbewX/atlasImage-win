@@ -2,7 +2,7 @@
 ; Builds a lightweight, per-user (no UAC required) Windows x64 installer with "Open With > AtlasImage" registration.
 
 #ifndef AppVersion
-  #define AppVersion "1.0.0"
+  #define AppVersion "1.1.0"
 #endif
 #ifndef PublishDir
   #define PublishDir "..\dist\publish-win-x64"
