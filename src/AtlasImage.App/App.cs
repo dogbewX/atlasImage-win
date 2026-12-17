@@ -212,6 +212,12 @@ public sealed class App : Application
             hasHotkeyFailures: _services.Hotkeys.HasRegistrationFailures,
             _availableUpdate?.Version,
             Win32Clipboard.HasImage());
+        // The hotkey-failure banner opens Settings straight on the Hotkeys tab.
+        items = items
+            .Select(e => e.Title == TrayMenuBuilder.HotkeyFailureTitle
+                ? e with { Action = () => ShowSettings("Hotkeys") }
+                : e)
+            .ToList();
 
         var popup = new TrayPopupWindow(x, y, items);
         _activeTrayPopup = popup;
@@ -279,7 +285,7 @@ public sealed class App : Application
             {
                 Title = "Open Image",
                 AllowMultiple = true,
-                FileTypeFilter = [new FilePickerFileType("Images") { Patterns = ["*.png", "*.jpg", "*.jpeg", "*.bmp", "*.gif", "*.tif", "*.tiff", "*.webp"] }]
+                FileTypeFilter = [new FilePickerFileType("Images") { Patterns = ["*.png", "*.jpg", "*.jpeg", "*.bmp", "*.gif", "*.tif", "*.tiff", "*.webp", "*.heic"] }]
             });
             foreach (var f in files)
                 if (f.TryGetLocalPath() is { } p) _services?.Editor.OpenFile(p);
@@ -290,18 +296,26 @@ public sealed class App : Application
         }
     }
 
-    private void ShowSettings()
+    private void ShowSettings(string? initialTab = null)
     {
         if (_services is null) return;
         if (_settingsWindow is not null)
         {
             _settingsWindow.Activate();
+            if (initialTab is not null) _settingsWindow.SelectTab(initialTab);
             return;
         }
-        _settingsWindow = new SettingsWindow(_services.Settings, _services.Hotkeys, ShowAbout);
-        _settingsWindow.Closed += (_, _) => _settingsWindow = null;
-        _settingsWindow.Show();
-        _settingsWindow.Activate();
+        var hotkeys = _services.Hotkeys;
+        var win = new SettingsWindow(_services.Settings, hotkeys, ShowAbout);
+        _settingsWindow = win;
+        win.Closed += (_, _) =>
+        {
+            hotkeys.Resume("settingsClosed");
+            if (ReferenceEquals(_settingsWindow, win)) _settingsWindow = null;
+        };
+        if (initialTab is not null) win.SelectTab(initialTab);
+        win.Show();
+        win.Activate();
     }
 
     private void ShowAbout()

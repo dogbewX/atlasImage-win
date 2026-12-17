@@ -70,6 +70,20 @@ public sealed class SettingsWindow : Window
         return tabs;
     }
 
+    /// <summary>Selects the tab whose header equals <paramref name="header"/>; does nothing when no tab matches.</summary>
+    public void SelectTab(string header)
+    {
+        if (Content is not TabControl tabs) return;
+        for (var i = 0; i < tabs.Items.Count; i++)
+        {
+            if (tabs.Items[i] is TabItem { Header: string h } && h == header)
+            {
+                tabs.SelectedIndex = i;
+                return;
+            }
+        }
+    }
+
     private void Restyle(bool dark)
     {
         _isDark = dark;
