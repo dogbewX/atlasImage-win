@@ -55,6 +55,32 @@ public static class EditorToolMeta
         _ => tool.ToString()
     };
 
+    public static string GetBrushTitle(BrushKind kind) => kind switch
+    {
+        BrushKind.Pencil => "Pencil",
+        BrushKind.Brush => "Brush",
+        BrushKind.Marker => "Marker",
+        BrushKind.Calligraphy => "Calligraphy",
+        BrushKind.Airbrush => "Airbrush",
+        BrushKind.Eraser => "Eraser",
+        _ => kind.ToString()
+    };
+
+    public static string GetShapeTitle(ShapeKind kind) => kind switch
+    {
+        ShapeKind.RoundedRect => "Rounded Rectangle",
+        ShapeKind.Triangle => "Triangle",
+        ShapeKind.RightTriangle => "Right Triangle",
+        ShapeKind.Diamond => "Diamond",
+        ShapeKind.Pentagon => "Pentagon",
+        ShapeKind.Hexagon => "Hexagon",
+        ShapeKind.Star => "Star",
+        ShapeKind.Callout => "Callout",
+        ShapeKind.Polygon => "Polygon",
+        ShapeKind.Curve => "Curve",
+        _ => kind.ToString()
+    };
+
     public static string GetHint(EditorTool tool) => tool switch
     {
         EditorTool.Select => "Click to select · Shift+click multi-select · Alt+drag duplicates · Double-click text/bullet to edit",
